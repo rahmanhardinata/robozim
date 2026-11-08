@@ -15,3 +15,15 @@ version in the header, hence the pinned submodule.
 `mj_saveModel` (engine_io.c) references `mju_writeResource` from
 `src/user/user_resource.cc`. The runtime never saves models, so
 `core/src/stubs.zig` exports a stub that returns -1.
+
+## D-003 — wasm32 target blocked, awaiting decision (2026-11-08)
+Native (x86_64-windows) engine build: OK (`zig build proto` prints MuJoCo 4.0.0).
+- `wasm32-freestanding`: 162 errors, no libc headers (assert.h, math.h,
+  sys/stat.h, strings.h, ...). Needs a hand-written mini libc.
+- `wasm32-wasi`: 10 errors, all in two areas:
+  1. `engine_util_errmem.c:283` `#error` for thread-safe localtime
+     (likely fixed with `-D_POSIX_C_SOURCE`).
+  2. `engine_thread.cc` / `engine_global_table.h`: `std::thread` and
+     `std::mutex` do not exist in WASI libc++ (single-threaded).
+Not yet decided between: wasm32-wasi (+ small JS WASI shim), freestanding with a
+custom libc, or Emscripten (forbidden without asking).

@@ -66,6 +66,9 @@ pub fn build(b: *std.Build) void {
     tc.addIncludePath(b.path("third_party/mujoco/include"));
     tc.defineCMacro("MJ_STATIC", "1");
 
+    const engine_step = b.step("engine", "Build only the MuJoCo engine static library");
+    engine_step.dependOn(&b.addInstallArtifact(engine, .{}).step);
+
     const proto = b.addExecutable(.{
         .name = "proto",
         .root_module = b.createModule(.{
