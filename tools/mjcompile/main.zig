@@ -28,6 +28,7 @@ pub export fn main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
     };
     defer _ = c.fclose(f);
     if (c.fwrite(buf, 1, size, f) != size) return 1;
-    std.debug.print("mjcompile: {s} -> {s} ({d} bytes, MuJoCo {s})\n", .{ argv[1], argv[2], size, c.mj_versionString() });
+    // Silent on success: the Zig build runner reports any stderr output of a run
+    // step as a "failed command", even with exit code 0.
     return 0;
 }

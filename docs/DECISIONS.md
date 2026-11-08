@@ -55,8 +55,8 @@ Notes:
   `-DTINYOBJLOADER_IMPLEMENTATION` instead (as in MuJoCo's own CMake).
 - mjcompile always targets the host, even with `-Dtarget=wasm32-wasi`.
 - `main` is `pub export fn main` (C-style) to avoid std.Io API churn in Zig 0.17.
-- `zig build mjb` prints "failed command" after a successful run because the tool
-  writes to stdout; exit code is 0 and the file is produced. Cosmetic.
+- mjcompile is silent on success: the Zig build runner prints "failed command" for any
+  stderr output of a run step, even with exit code 0 (fixed 2026-11-08).
 
 Verified (`tools/sim_test.zig`, same source on both targets): a box dropped from
 z=1.0 m for 1000 steps (dt=0.002) rests at z=0.0999 (expected 0.1).
