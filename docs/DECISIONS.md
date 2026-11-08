@@ -27,3 +27,17 @@ Native (x86_64-windows) engine build: OK (`zig build proto` prints MuJoCo 4.0.0)
      `std::mutex` do not exist in WASI libc++ (single-threaded).
 Not yet decided between: wasm32-wasi (+ small JS WASI shim), freestanding with a
 custom libc, or Emscripten (forbidden without asking).
+
+## D-004 — wasm32-wasi chosen for the browser build (2026-11-08)
+User picked option 1 of D-003. Workarounds, all outside `third_party/`:
+- `-D_POSIX_C_SOURCE=200809L` for wasi: enables `localtime_r` in engine_util_errmem.c.
+- `engine_thread.cc` is NOT built on wasi; `core/src/wasm_thread.zig` exports
+  `mju_threadpool` (no-op), `mju_numThread` (returns 1, as the original does without
+  a pool) and `mju_dispatch` (runs tasks in order on the caller, as the original does
+  with no pool or ntask < 2). Cost: no multithreaded collision/solver in the browser.
+- `engine_plugin.cc` IS built, with `core/wasm_shim/no_threads_mutex.h` force-included
+  to supply a no-op `std::mutex` (WASI libc++ has no threads; module is single-threaded).
+- The browser needs a small JS WASI shim (fd_write, clock_time_get, random_get,
+  proc_exit, environ_*). No simulation logic goes in JS.
+Verified: `zig build proto -Dtarget=wasm32-wasi` links; running the .wasm under
+wasmtime prints `mujoco version: 4000000 (4.0.0)`.

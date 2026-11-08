@@ -21,3 +21,8 @@ export fn mju_writeResource(
     };
     return -1;
 }
+
+comptime {
+    // wasm32-wasi has no std::thread: replace engine_thread.cc (see build.zig).
+    if (@import("builtin").os.tag == .wasi) _ = @import("wasm_thread.zig");
+}
