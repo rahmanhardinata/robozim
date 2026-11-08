@@ -134,3 +134,64 @@ export fn simbot_numeric(name: [*:0]const u8, fallback: f64) f64 {
     return core.mj.numeric(s.model, std.mem.span(name)) orelse fallback;
 }
 
+// --- autopilot (see core/src/autopilot.zig) ---------------------------------------------
+
+/// Who drives: 0 = the host (simbot_drive), 1 = the built-in autopilot. 0 ok, -1 if the model
+/// cannot be autonomous (needs a differential drive, a "base" body and the three range sensors).
+export fn simbot_set_mode(mode: i32) c_int {
+    const s = &(sim orelse return -1);
+    const m: core.Mode = switch (mode) {
+        0 => .manual,
+        1 => .auto,
+        else => return -1,
+    };
+    return if (s.setMode(m)) 0 else -1;
+}
+
+export fn simbot_mode() i32 {
+    return if (sim) |s| @intFromEnum(s.mode) else 0;
+}
+
+/// Send the autopilot to (x, y) metres; replaces the patrol target until reached. 0 ok, -1 if no autopilot.
+export fn simbot_goto(x: f64, y: f64) c_int {
+    const s = &(sim orelse return -1);
+    const a = &(s.auto orelse return -1);
+    a.ap.setClick(x, y);
+    return 0;
+}
+
+/// Drop a clicked goal and go back to the patrol route.
+export fn simbot_cancel_goal() void {
+    if (sim) |*s| if (s.auto) |*a| a.ap.clearClick();
+}
+
+/// Autopilot state: 0 goto, 1 avoid, 2 backup, 3 arrived. -1 if there is no autopilot.
+export fn simbot_auto_state() i32 {
+    const s = sim orelse return -1;
+    const a = s.auto orelse return -1;
+    return @intFromEnum(a.ap.state);
+}
+
+/// Current target to out[0..3] = x, y, kind (0 patrol point, 1 clicked goal). 0 ok, -1 if none.
+export fn simbot_auto_target(out: [*]f64) c_int {
+    const s = sim orelse return -1;
+    const a = s.auto orelse return -1;
+    const t = a.ap.target() orelse return -1;
+    out[0] = t.x;
+    out[1] = t.y;
+    out[2] = @floatFromInt(@intFromEnum(t.kind));
+    return 0;
+}
+
+/// Waypoints reached since the last reset.
+export fn simbot_auto_reached() i32 {
+    const s = sim orelse return 0;
+    return if (s.auto) |a| @intCast(a.ap.reached) else 0;
+}
+
+/// Waypoints abandoned by the timeout since the last reset.
+export fn simbot_auto_skipped() i32 {
+    const s = sim orelse return 0;
+    return if (s.auto) |a| @intCast(a.ap.skipped) else 0;
+}
+

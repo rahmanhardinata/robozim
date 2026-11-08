@@ -17,6 +17,8 @@ Not started on purpose. When picked up:
 1. (done) Browser viewer confirmed rendering correctly.
 2. (done) Mobile robot: differential drive + 3 range sensors, keyboard teleop, sensor HUD/beams.
    Still open: 2-DOF arm (deliberately left out of the first robot).
+   (done) Autopilot: patrol + click-to-goal + avoidance, Manual/Auto toggle in the viewer.
+   Open: a map-based planner (grid + A*) so the robot can leave U-shaped traps (see D-008).
 3. Mesh / heightfield geoms in the viewer.
 
 ## Later

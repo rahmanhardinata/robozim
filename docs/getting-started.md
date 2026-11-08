@@ -19,7 +19,19 @@ check; run `zig-out/bin/simtest`), `zig build proto`.
 Select **Mobile robot** (default). `W/S` or the up/down arrows drive forward/back, `A/D` or the
 left/right arrows turn. The panel on the right shows the 3 range sensors (front, left +45 deg,
 right -45 deg; 6 m range); the same rays are drawn in the scene (green = far, red = near).
-Native behaviour test: `zig build robottest && zig-out/bin/robottest`.
+Two ways to control it (toggle with the **Manual / Auto** buttons or the `M` key):
+
+- **Manual** - keyboard, as above.
+- **Auto** - the robot patrols a 6-point route around the arena and avoids obstacles using its 3
+  range sensors. **Click the floor** to send it to a point instead (amber marker = your goal,
+  cyan = patrol point). The panel shows what it is doing (heading / avoiding / backing up / arrived).
+  The autopilot runs inside the simulator core, not in JavaScript, at a fixed 20 Hz of simulated time.
+
+Limits: it is reactive (no map), so it can fail to reach a goal behind a U-shaped pocket of
+obstacles or through a gap narrower than ~0.8 m. After 90 s it gives up on that goal and goes
+back to patrolling.
+
+Native tests: `zig build robottest`, `zig build autotest` (then run `zig-out/bin/<name>`).
 
 ## Adding a model
 1. Put `models/<name>.xml` (MJCF) in the repo.

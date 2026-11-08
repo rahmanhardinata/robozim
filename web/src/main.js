@@ -21,7 +21,9 @@ const V_MAX = 0.6, W_MAX = 1.8;   // teleop speeds: m/s and rad/s
 
 let sim, scene, playing = true, speed = 1, last = 0, acc = 0;
 let robot = null;                 // null when the loaded model has no drivable robot
+let mode = 'manual';              // 'manual' (keyboard) | 'auto' (core/src/autopilot.zig)
 const keys = new Set();
+const ARENA_LIMIT = 4.3;          // ignore clicks outside the walls (+-4.5 m)
 
 async function loadModel(name) {
   const entry = MODELS.find((m) => m[0] === name);
@@ -39,6 +41,9 @@ async function loadModel(name) {
   scene.buildBeams(robot ? robot.sensors.length : 0);
   $('hud').hidden = !robot;
   if (robot) buildHud();
+  mode = 'manual';                 // a freshly loaded model starts under keyboard control
+  scene.setGoal(null);
+  refreshModeUi();
 
   status(unsupported.length
     ? `loaded ${name}; geom types not drawn yet: ${unsupported.join(', ')}`
@@ -57,6 +62,25 @@ function buildHud() {
     s.val = row.querySelector('.sval');
     box.append(row);
   }
+}
+
+function refreshModeUi() {
+  const can = !!robot && sim.autoState !== null;      // autopilot needs the 3 sensors + drive
+  for (const m of ['manual', 'auto']) $(`mode-${m}`).setAttribute('aria-pressed', String(mode === m));
+  $('mode-auto').disabled = !can;
+  $('auto').hidden = !(robot && mode === 'auto');
+  $('help-manual').hidden = mode === 'auto';
+  $('help-auto').hidden = mode !== 'auto';
+  if (mode !== 'auto') scene.setGoal(null);
+}
+
+function setControlMode(m) {
+  if (!robot || m === mode) return;
+  if (!sim.setMode(m)) { status('this model has no autopilot', true); return; }
+  mode = m;
+  keys.clear();
+  refreshModeUi();
+  status(m === 'auto' ? 'auto: patrolling; click the floor to send the robot somewhere' : 'manual: drive with WASD / arrow keys');
 }
 
 /** Teleop command from the held keys: [v, omega]. */
@@ -84,15 +108,27 @@ function updateRobotView() {
     s.bar.style.background = `hsl(${Math.round(120 * frac)} 80% 50%)`;
     s.val.textContent = d >= robot.max - 1e-3 ? '—' : `${d.toFixed(2)} m`;
   });
+  if (mode === 'auto') updateAutoView();
   const p = sim.pose2d();
   $('pose').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  yaw ${(p.yaw * 180 / Math.PI).toFixed(0)}°`;
+}
+
+function updateAutoView() {
+  const st = sim.autoState, t = sim.autoTarget();
+  const label = { goto: 'Heading to target', avoid: 'Avoiding obstacle', backup: 'Backing up', arrived: 'Arrived' }[st] ?? st;
+  $('autostate').textContent = label;
+  $('autostate').dataset.state = st;
+  $('autotarget').textContent = t ? `${t.kind === 'click' ? 'Clicked goal' : 'Patrol point'}  (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : 'no target';
+  $('autocount').textContent = `reached ${sim.reached}` + (sim.skipped ? `   gave up on ${sim.skipped}` : '');
+  scene.setGoal(t);
+  $('cmd').textContent = '';
 }
 
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - last) / 1000, 0.1);   // clamp after tab switches
   last = now;
-  if (robot) {
+  if (robot && mode === 'manual') {         // in auto mode the core drives; the host must stay out
     const [v, w] = teleop();
     sim.drive(v, w);
     $('cmd').textContent = `v ${v.toFixed(1)} m/s   ω ${w.toFixed(1)} rad/s`;
@@ -122,9 +158,29 @@ async function main() {
   $('reset').onclick = () => { sim.reset(); acc = 0; };
   $('speed').oninput = (e) => { speed = Number(e.target.value); $('speedv').textContent = `${speed}×`; };
 
+  $('mode-manual').onclick = () => setControlMode('manual');
+  $('mode-auto').onclick = () => setControlMode('auto');
+
+  // Click-to-goal: a press-and-release that barely moved (a drag orbits the camera instead).
+  const canvas = $('view');
+  let down = null;
+  canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  canvas.addEventListener('pointerup', (e) => {
+    const d = down; down = null;
+    if (!d || mode !== 'auto' || !robot) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5 || performance.now() - d.t > 500) return;
+    const p = scene.pickFloor(e.clientX, e.clientY);
+    if (!p || Math.abs(p.x) > ARENA_LIMIT || Math.abs(p.y) > ARENA_LIMIT) return;
+    sim.goto(p.x, p.y);
+  });
+
   addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() === 'm' && !(e.target instanceof HTMLSelectElement) && !e.repeat) {
+      setControlMode(mode === 'auto' ? 'manual' : 'auto');
+      return;
+    }
     const k = e.key.toLowerCase();
-    if (!DRIVE_KEYS.has(k) || e.target instanceof HTMLSelectElement) return;
+    if (mode === 'auto' || !DRIVE_KEYS.has(k) || e.target instanceof HTMLSelectElement) return;
     keys.add(k);
     e.preventDefault();                                  // stop arrows from scrolling / changing the select
   });

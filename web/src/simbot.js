@@ -61,6 +61,23 @@ export class Simbot {
     return { x: a[0], y: a[1], yaw: a[2] };
   }
 
+  // --- autopilot (core/src/autopilot.zig). STATE order matches the C enum. ---
+  /** @param {'manual'|'auto'} mode @returns {boolean} false if the model cannot be autonomous */
+  setMode(mode) { return this.x.simbot_set_mode(mode === 'auto' ? 1 : 0) === 0; }
+  get mode() { return this.x.simbot_mode() === 1 ? 'auto' : 'manual'; }
+  goto(x, y) { return this.x.simbot_goto(x, y) === 0; }
+  cancelGoal() { this.x.simbot_cancel_goal(); }
+  get autoState() { return ['goto', 'avoid', 'backup', 'arrived'][this.x.simbot_auto_state()] ?? null; }
+  get reached() { return this.x.simbot_auto_reached(); }
+  get skipped() { return this.x.simbot_auto_skipped(); }
+  /** @returns {{x:number,y:number,kind:'patrol'|'click'}|null} */
+  autoTarget() {
+    this._tgt ??= this.x.simbot_alloc(24);
+    if (this.x.simbot_auto_target(this._tgt) !== 0) return null;
+    const a = new Float64Array(this.memory.buffer, this._tgt, 3);
+    return { x: a[0], y: a[1], kind: a[2] === 1 ? 'click' : 'patrol' };
+  }
+
   sensorData() { return new Float64Array(this.memory.buffer, this.x.simbot_sensordata_ptr(), this.x.simbot_nsensordata()); }
   siteXpos() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xpos_ptr(), this.x.simbot_nsite() * 3); }
   siteXmat() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xmat_ptr(), this.x.simbot_nsite() * 9); }

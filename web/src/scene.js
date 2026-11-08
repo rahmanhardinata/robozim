@@ -36,6 +36,34 @@ export class Scene {
     this.controls.update();
   }
 
+  /** Floor point (z = 0) under a screen position, or null if the ray misses the floor. */
+  pickFloor(clientX, clientY) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit) ? { x: hit.x, y: hit.y } : null;
+  }
+
+  /** Ring on the floor marking the autopilot's current target. `target` = {x, y, kind} or null to hide. */
+  setGoal(target) {
+    if (!this.goal) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x4cc2ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+      this.goal = new THREE.Group();
+      this.goal.add(new THREE.Mesh(new THREE.RingGeometry(0.17, 0.22, 40), mat));    // 0.22 = arrival tolerance
+      this.goal.add(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8).rotateX(Math.PI / 2).translate(0, 0, 0.25), mat));
+      this.goal.position.z = 0.012;
+      this.scene.add(this.goal);
+    }
+    this.goal.visible = !!target;
+    if (!target) return;
+    this.goal.position.x = target.x;
+    this.goal.position.y = target.y;
+    const c = target.kind === 'click' ? 0xffc83d : 0x4cc2ff;     // amber = clicked, cyan = patrol
+    for (const m of this.goal.children) m.material.color.setHex(c);
+  }
+
   /** One ray (line + hit dot) per range sensor. Replaces any previous set. */
   buildBeams(n) {
     for (const b of this.beams ?? []) {
