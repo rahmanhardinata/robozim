@@ -84,7 +84,7 @@ stepping both models; resting heights matched geometry (box .100, sphere .120, c
 Learned from them: the viewer reads colours from the geom (geom_rgba), NOT from MJCF
 `<material>`, so set `rgba` on geoms; orbit is clamped above the floor (maxPolarAngle).
 
-## D-007 � mobile_robot model: lessons that are easy to get wrong (2026-11-08)
+## D-007 — mobile_robot model: lessons that are easy to get wrong (2026-11-08)
 Verified by `zig build robottest` (native, through `core`): initial front range 1.090 m
 (geometry says 1.09), straight drive dx=0.96 with y/yaw drift 0.000, in-place spin moves
 0.000 m, robot stops at the box, sensor reads 0.010 m when touching.
@@ -98,3 +98,22 @@ Verified by `zig build robottest` (native, through `core`): initial front range 
 - rangefinder with `cutoff=6` reports 6.0 (not -1) when nothing is hit.
 - Robot parameters (wheel_radius, track_width, range_max) are `<custom><numeric>` entries read
   by `core/src/actuators.zig`; v/omega -> wheel speed mapping lives in Zig, not JS/Python.
+
+## D-008 — Autopilot lives in core (Zig), not JS/Python (2026-11-08)
+`core/src/autopilot.zig`: pure `update(pose, 3 ranges) -> (v, omega)`; `Sim` runs it every 25
+physics steps (20 Hz of SIMULATED time, so behaviour is deterministic and identical in the
+browser, native and later Python). States: goto / avoid / backup / arrived. Ported from the
+archived prototype's waypoint navigator + avoidance state machine (click-to-goal + patrol).
+Verified by `zig build test` (unit) and `zig build autotest` (real robot, real arena).
+Findings that matter:
+- The archived patrol route was unreachable: (-1.5,1.5) is inside the reactor, (-1.5,-1.5) inside
+  the blue crate. New route (models/mobile_robot.xml, `<numeric name="patrol">`) is validated.
+- An obstacle only blocks if it is nearer than the goal. Without that, a goal parked beside the
+  partition was never reached (robot circled at 0.35 m while the side sensor read 0.32 m).
+- KNOWN LIMITATION: reactive, no map, no memory -> cannot leave U-shaped traps or thread gaps
+  narrower than ~0.8 m. Goal (-3.8, 0) (behind the reactor/barricade/crate pocket) is abandoned by
+  the 90 s waypoint timeout and patrol resumes. Fix would be a planner on the model's static geoms
+  (grid + A*) or a bug-algorithm with wall-following memory.
+- My first autotest criterion compared `skipped` with itself and reported two failed goals as
+  REACHED; the position check (< 0.3 m from the goal) is what makes the test honest.
+
