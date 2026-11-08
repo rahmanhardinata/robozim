@@ -83,3 +83,18 @@ stepping both models; resting heights matched geometry (box .100, sphere .120, c
 2026-11-08): all four primitives drawn and at rest on the floor.
 Learned from them: the viewer reads colours from the geom (geom_rgba), NOT from MJCF
 `<material>`, so set `rgba` on geoms; orbit is clamped above the floor (maxPolarAngle).
+
+## D-007 — mobile_robot model: lessons that are easy to get wrong (2026-11-08)
+Verified by `zig build robottest` (native, through `core`): initial front range 1.090 m
+(geometry says 1.09), straight drive dx=0.96 with y/yaw drift 0.000, in-place spin moves
+0.000 m, robot stops at the box, sensor reads 0.010 m when touching.
+- `integrator="implicitfast"` is REQUIRED: with the default Euler, `velocity` actuators on light
+  wheels (inertia ~2.5e-4, dt=0.002) chatter (wheel speed 4 -> 16 -> -5 rad/s, robot spins).
+- Casters need `priority="1"`: MuJoCo combines two geoms' friction with max(), so a "frictionless"
+  caster on a friction-1 floor still drags (robot reached 0.27 m in 2 s instead of ~1 m).
+- Range-sensor sites must start INSIDE the chassis (front face x=0.17, site x=0.16). A ray that
+  starts inside an obstacle returns the distance to its far side (0.7 m reported while touching).
+  Own-body geoms are excluded from rangefinder rays, so starting inside the chassis is safe.
+- rangefinder with `cutoff=6` reports 6.0 (not -1) when nothing is hit.
+- Robot parameters (wheel_radius, track_width, range_max) are `<custom><numeric>` entries read
+  by `core/src/actuators.zig`; v/omega -> wheel speed mapping lives in Zig, not JS/Python.

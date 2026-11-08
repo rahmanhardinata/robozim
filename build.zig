@@ -100,7 +100,7 @@ fn addCompilerSources(b: *std.Build, mod: *std.Build.Module) void {
 }
 
 /// Models compiled to MJB by `zig build mjb`.
-const models = [_][]const u8{ "falling_box", "playground" };
+const models = [_][]const u8{ "falling_box", "playground", "mobile_robot" };
 
 /// Runtime engine static library for `target` (stubs.zig supplies symbols that live in the C++ compiler).
 fn addEngine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
@@ -233,4 +233,29 @@ pub fn build(b: *std.Build) void {
     simtest.root_module.linkLibrary(engine);
     const simtest_step = b.step("simtest", "Build simtest (runs it when the target is native)");
     simtest_step.dependOn(&b.addInstallArtifact(simtest, .{}).step);
+
+    // --- robottest: native behaviour test of models/mobile_robot.xml through `core` ---
+    const rt_run = b.addRunArtifact(mjcompile);
+    rt_run.addFileArg(b.path("models/mobile_robot.xml"));
+    const rt_mjb = rt_run.addOutputFileArg("mobile_robot.mjb");
+    const robottest = b.addExecutable(.{
+        .name = "robottest",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/robot_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+        }),
+    });
+    robottest.root_module.addAnonymousImport("mobile_robot.mjb", .{ .root_source_file = rt_mjb });
+    robottest.root_module.linkLibrary(engine);
+    const robottest_step = b.step("robottest", "Build robottest (zig-out/bin/robottest)");
+    robottest_step.dependOn(&b.addInstallArtifact(robottest, .{}).step);
+
+    // --- unit tests of core ---
+    const core_tests = b.addTest(.{ .root_module = addCore(b, target, optimize) });
+    core_tests.root_module.linkLibrary(engine);
+    const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(&b.addRunArtifact(core_tests).step);
 }
+
