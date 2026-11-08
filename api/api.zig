@@ -152,46 +152,62 @@ export fn simbot_mode() i32 {
     return if (sim) |s| @intFromEnum(s.mode) else 0;
 }
 
-/// Send the autopilot to (x, y) metres; replaces the patrol target until reached. 0 ok, -1 if no autopilot.
+/// Send the waypoint autopilot to (x, y) metres; replaces the patrol target until reached.
+/// 0 ok, -1 if the model has no waypoint autopilot (e.g. the maze).
 export fn simbot_goto(x: f64, y: f64) c_int {
     const s = &(sim orelse return -1);
-    const a = &(s.auto orelse return -1);
-    a.ap.setClick(x, y);
-    return 0;
+    return if (s.gotoXY(x, y)) 0 else -1;
 }
 
 /// Drop a clicked goal and go back to the patrol route.
 export fn simbot_cancel_goal() void {
-    if (sim) |*s| if (s.auto) |*a| a.ap.clearClick();
+    if (sim) |*s| s.cancelGoal();
 }
 
-/// Autopilot state: 0 goto, 1 avoid, 2 backup, 3 arrived. -1 if there is no autopilot.
+/// Which autopilot the model has: 0 waypoint patrol / click-to-goal, 1 maze wall follower, -1 none.
+export fn simbot_auto_kind() i32 {
+    const s = sim orelse return -1;
+    return if (s.autoKind()) |k| @intFromEnum(k) else -1;
+}
+
+/// Autopilot state. Waypoint: 0 goto, 1 avoid, 2 backup, 3 arrived.
+/// Maze: 4 follow, 5 turn_right, 6 advance, 7 turn_left, 8 solved. -1 if there is no autopilot.
 export fn simbot_auto_state() i32 {
     const s = sim orelse return -1;
-    const a = s.auto orelse return -1;
-    return @intFromEnum(a.ap.state);
+    return s.autoStateCode() orelse -1;
 }
 
-/// Current target to out[0..3] = x, y, kind (0 patrol point, 1 clicked goal). 0 ok, -1 if none.
+/// Current target to out[0..3] = x, y, kind (0 patrol point, 1 clicked goal, 2 maze exit). 0 ok, -1 if none.
 export fn simbot_auto_target(out: [*]f64) c_int {
     const s = sim orelse return -1;
-    const a = s.auto orelse return -1;
-    const t = a.ap.target() orelse return -1;
+    const t = s.autoTarget() orelse return -1;
     out[0] = t.x;
     out[1] = t.y;
-    out[2] = @floatFromInt(@intFromEnum(t.kind));
+    out[2] = @floatFromInt(t.kind);
     return 0;
 }
 
-/// Waypoints reached since the last reset.
+/// Waypoints reached since the last reset (maze: 1 once solved).
 export fn simbot_auto_reached() i32 {
     const s = sim orelse return 0;
-    return if (s.auto) |a| @intCast(a.ap.reached) else 0;
+    return @intCast(s.autoReached());
 }
 
 /// Waypoints abandoned by the timeout since the last reset.
 export fn simbot_auto_skipped() i32 {
     const s = sim orelse return 0;
-    return if (s.auto) |a| @intCast(a.ap.skipped) else 0;
+    return @intCast(s.autoSkipped());
+}
+
+/// Maze: 90-degree turns made so far.
+export fn simbot_auto_turns() i32 {
+    const s = sim orelse return 0;
+    return @intCast(s.autoTurns());
+}
+
+/// Maze: simulated time (s) at which the exit was reached, or -1 if not yet.
+export fn simbot_solved_at() f64 {
+    const s = sim orelse return -1;
+    return s.solvedAt() orelse -1;
 }
 

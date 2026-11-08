@@ -9,11 +9,11 @@ const Run = struct { reached: u32, skipped: u32, t: f64, collided_ticks: u32 };
 
 /// Step the sim until `want_reached` waypoints are reached or `max_s` of simulated time passes.
 fn runUntil(sim: *core.Sim, want_reached: u32, max_s: f64, log: bool) Run {
-    var last_reached = sim.auto.?.ap.reached;
+    var last_reached = sim.auto.?.nav.waypoint.reached;
     var stuck_ticks: u32 = 0;
     while (sim.time() < max_s) {
         sim.step(25); // one control tick
-        const ap = &sim.auto.?.ap;
+        const ap = &sim.auto.?.nav.waypoint;
         if (log and ap.reached != last_reached) {
             const p = sim.pose2d().?;
             std.debug.print("  t={d:6.1}s reached #{d} at ({d:.2},{d:.2})  skipped={d}\n", .{ sim.time(), ap.reached, p.x, p.y, ap.skipped });
@@ -23,7 +23,7 @@ fn runUntil(sim: *core.Sim, want_reached: u32, max_s: f64, log: bool) Run {
         // contacts involving the chassis are fine (touching); count ticks pinned against something
         if (sim.data.*.ncon > 6) stuck_ticks += 1;
     }
-    const ap = sim.auto.?.ap;
+    const ap = sim.auto.?.nav.waypoint;
     return .{ .reached = ap.reached, .skipped = ap.skipped, .t = sim.time(), .collided_ticks = stuck_ticks };
 }
 
@@ -31,7 +31,7 @@ pub fn main() !void {
     var sim = try core.Sim.init(mjb);
     defer sim.deinit();
     if (sim.auto == null) return error.NoAutopilot;
-    std.debug.print("patrol route: {d} points, ctrl every {d} steps\n", .{ sim.auto.?.ap.patrol.len / 2, sim.ctrl_every });
+    std.debug.print("patrol route: {d} points, ctrl every {d} steps\n", .{ sim.auto.?.nav.waypoint.patrol.len / 2, sim.ctrl_every });
 
     // 1. Patrol: two full laps of the 5-point route.
     sim.step(500);
@@ -57,10 +57,10 @@ pub fn main() !void {
     };
     var unexpected: u32 = 0;
     for (goals) |g| {
-        const before = sim.auto.?.ap.reached;
-        const skipped_before = sim.auto.?.ap.skipped;
+        const before = sim.auto.?.nav.waypoint.reached;
+        const skipped_before = sim.auto.?.nav.waypoint.skipped;
         const t0 = sim.time();
-        sim.auto.?.ap.setClick(g.x, g.y);
+        sim.auto.?.nav.waypoint.setClick(g.x, g.y);
         const r = runUntil(&sim, before + 1, sim.time() + 150, false);
         const p = sim.pose2d().?;
         const d = std.math.hypot(p.x - g.x, p.y - g.y);
@@ -72,7 +72,7 @@ pub fn main() !void {
         if (!g.reachable) {
             if (reached) std.debug.print("  note: the known-limitation goal now succeeds; update this test.\n", .{});
             // Graceful failure: the goal was dropped and the patrol went on.
-            if (!reached and (r.skipped == skipped_before or sim.auto.?.ap.click != null)) unexpected += 1;
+            if (!reached and (r.skipped == skipped_before or sim.auto.?.nav.waypoint.click != null)) unexpected += 1;
         }
     }
     if (unexpected > 0) {

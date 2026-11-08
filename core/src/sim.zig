@@ -5,22 +5,47 @@ const c = mj.c;
 const DiffDrive = @import("actuators.zig").DiffDrive;
 const sensors = @import("sensors.zig");
 const autopilot = @import("autopilot.zig");
+const wallfollow = @import("wallfollow.zig");
 
 pub const Pose2D = struct { x: f64, y: f64, yaw: f64 };
 
 /// Who drives the robot: the host (keyboard / script calling `driveDiff`) or the built-in autopilot.
 pub const Mode = enum(i32) { manual = 0, auto = 1 };
 
+/// Which built-in autopilot a model asks for (`<numeric name="autopilot_kind">`, default 0).
+pub const AutoKind = enum(i32) { waypoint = 0, maze = 1 };
+
 /// Autopilot control rate: 20 Hz of simulated time, independent of frame rate (deterministic).
 const control_period_s = 0.05;
 
-/// Autopilot plus the three range-sensor addresses it reads.
-const Auto = struct {
-    ap: autopilot.Autopilot,
-    front: usize,
-    left: usize,
-    right: usize,
+pub const Nav = union(enum) {
+    /// Patrol route + click-to-goal with obstacle avoidance (3 range sensors).
+    waypoint: autopilot.Autopilot,
+    /// Left-hand wall follower (ring of 8 ultrasonic sensors).
+    maze: wallfollow.WallFollower,
+};
+
+/// The target the autopilot is heading for; `kind` 0 = patrol point, 1 = clicked goal, 2 = maze exit.
+pub const Target = struct { x: f64, y: f64, kind: i32 };
+
+/// Autopilot plus the range-sensor addresses (indices into `sensordata`) it reads.
+pub const Auto = struct {
+    nav: Nav,
+    /// Waypoint navigation: front, front-left (+45), front-right (-45).
+    front: usize = 0,
+    left: usize = 0,
+    right: usize = 0,
+    /// Maze: the ring [f, fl, l, bl, b, br, r, fr].
+    ring: [8]usize = @splat(0),
     range_max: f64,
+    /// Simulated time at which the maze was solved.
+    solved_at: ?f64 = null,
+};
+
+/// Sensor names of the 8-sensor ring, in the order wallfollow.Ring expects.
+const ring_names = [8][:0]const u8{
+    "range_front", "range_left", "range_left90", "range_rear_left",
+    "range_rear",  "range_rear_right", "range_right90", "range_right",
 };
 
 pub const Sim = struct {
@@ -30,7 +55,7 @@ pub const Sim = struct {
     drive: ?DiffDrive,
     /// Body named "base", used for the robot pose.
     base: ?usize,
-    /// Present when the model has a drive, a base, sensors range_front/left/right.
+    /// Present when the model has a drive, a base and the sensors its autopilot needs.
     auto: ?Auto,
     mode: Mode = .manual,
     /// Physics steps since reset; the autopilot runs every `ctrl_every` steps.
@@ -49,19 +74,34 @@ pub const Sim = struct {
         const base = mj.nameToId(model, c.mjOBJ_BODY, "base");
         const dt = model.*.opt.timestep;
         const every: u64 = @max(1, @as(u64, @intFromFloat(@round(control_period_s / dt))));
-        var auto: ?Auto = null;
-        if (drive != null and base != null) {
-            if (sensors.sensorAdr(model, "range_front")) |f| if (sensors.sensorAdr(model, "range_left")) |l| if (sensors.sensorAdr(model, "range_right")) |r| {
-                auto = .{
-                    .ap = autopilot.Autopilot.init(mj.numericSlice(model, "patrol") orelse &.{}, .{ .period = @as(f64, @floatFromInt(every)) * dt }),
-                    .front = f,
-                    .left = l,
-                    .right = r,
-                    .range_max = mj.numeric(model, "range_max") orelse 6,
-                };
-            };
-        }
+        const auto: ?Auto = if (drive != null and base != null) buildAuto(model, every, dt) else null;
         return .{ .model = model, .data = data, .drive = drive, .base = base, .auto = auto, .ctrl_every = every };
+    }
+
+    fn buildAuto(model: *const c.mjModel, every: u64, dt: f64) ?Auto {
+        const range_max = mj.numeric(model, "range_max") orelse 6;
+        const kind: i32 = @intFromFloat(mj.numeric(model, "autopilot_kind") orelse 0);
+        if (kind == @intFromEnum(AutoKind.maze)) {
+            var a = Auto{ .nav = undefined, .range_max = range_max };
+            for (ring_names, 0..) |name, i| a.ring[i] = sensors.sensorAdr(model, name) orelse return null;
+            const exit = mj.numericSlice(model, "maze_exit") orelse return null;
+            if (exit.len < 2) return null;
+            // <numeric name="maze_size" data="cells pitch">: how far one drive goes.
+            const size = mj.numericSlice(model, "maze_size");
+            const cell = if (size) |sz| (if (sz.len >= 2) sz[1] else 1.0) else 1.0;
+            a.nav = .{ .maze = wallfollow.WallFollower.init(.{ .exit_x = exit[0], .exit_y = exit[1], .cell = cell }) };
+            return a;
+        }
+        const f = sensors.sensorAdr(model, "range_front") orelse return null;
+        const l = sensors.sensorAdr(model, "range_left") orelse return null;
+        const r = sensors.sensorAdr(model, "range_right") orelse return null;
+        return .{
+            .nav = .{ .waypoint = autopilot.Autopilot.init(mj.numericSlice(model, "patrol") orelse &.{}, .{ .period = @as(f64, @floatFromInt(every)) * dt }) },
+            .front = f,
+            .left = l,
+            .right = r,
+            .range_max = range_max,
+        };
     }
 
     pub fn deinit(self: *Sim) void {
@@ -82,18 +122,31 @@ pub const Sim = struct {
         c.mj_resetData(self.model, self.data);
         c.mj_forward(self.model, self.data);
         self.phase = 0;
-        if (self.auto) |*a| a.ap.reset();
+        if (self.auto) |*a| {
+            switch (a.nav) {
+                .waypoint => |*w| w.reset(),
+                .maze => |*m| m.reset(),
+            }
+            a.solved_at = null;
+        }
     }
 
     /// Switch between host control and the autopilot. False if the model cannot be autonomous.
     pub fn setMode(self: *Sim, mode: Mode) bool {
         if (mode == .auto) {
             const a = &(self.auto orelse return false);
-            a.ap.resumeGoto();
+            switch (a.nav) {
+                .waypoint => |*w| w.resumeGoto(),
+                .maze => |*m| m.resumeFollow(),
+            }
         }
         self.mode = mode;
         _ = self.driveDiff(0, 0);
         return true;
+    }
+
+    fn clampRange(v: f64, max: f64) f64 {
+        return if (v < 0) max else @min(v, max); // a negative reading means "no hit"
     }
 
     /// One autopilot tick: read pose + ranges, command the wheels.
@@ -101,21 +154,122 @@ pub const Sim = struct {
         const a = &(self.auto orelse return);
         const p = self.pose2d() orelse return;
         const sd = self.data.*.sensordata;
-        const rd = struct {
-            fn f(v: f64, max: f64) f64 {
-                return if (v < 0) max else @min(v, max); // -1 would mean "no hit"
-            }
-        }.f;
-        const cmd = a.ap.update(.{
-            .x = p.x,
-            .y = p.y,
-            .yaw = p.yaw,
-            .front = rd(sd[a.front], a.range_max),
-            .left = rd(sd[a.left], a.range_max),
-            .right = rd(sd[a.right], a.range_max),
-        });
+        const rm = a.range_max;
+        const cmd: struct { v: f64, omega: f64 } = switch (a.nav) {
+            .waypoint => |*w| blk: {
+                const r = w.update(.{
+                    .x = p.x,
+                    .y = p.y,
+                    .yaw = p.yaw,
+                    .front = clampRange(sd[a.front], rm),
+                    .left = clampRange(sd[a.left], rm),
+                    .right = clampRange(sd[a.right], rm),
+                });
+                break :blk .{ .v = r.v, .omega = r.omega };
+            },
+            .maze => |*m| blk: {
+                const rg = a.ring;
+                const r = m.update(.{ .x = p.x, .y = p.y, .yaw = p.yaw, .ring = .{
+                    .f = clampRange(sd[rg[0]], rm),
+                    .fl = clampRange(sd[rg[1]], rm),
+                    .l = clampRange(sd[rg[2]], rm),
+                    .bl = clampRange(sd[rg[3]], rm),
+                    .b = clampRange(sd[rg[4]], rm),
+                    .br = clampRange(sd[rg[5]], rm),
+                    .r = clampRange(sd[rg[6]], rm),
+                    .fr = clampRange(sd[rg[7]], rm),
+                } });
+                if (m.solved and a.solved_at == null) a.solved_at = self.data.*.time;
+                break :blk .{ .v = r.v, .omega = r.omega };
+            },
+        };
         _ = self.driveDiff(cmd.v, cmd.omega);
     }
+
+    // --- autopilot status, used by the C ABI and the tests -------------------------------
+
+    /// 0..3 waypoint states (goto, avoid, backup, arrived); 4..8 maze states. Null without an autopilot.
+    pub fn autoStateCode(self: *const Sim) ?i32 {
+        const a = self.auto orelse return null;
+        return switch (a.nav) {
+            .waypoint => |w| @intFromEnum(w.state),
+            .maze => |m| @intFromEnum(m.state),
+        };
+    }
+
+    pub fn autoTarget(self: *const Sim) ?Target {
+        const a = self.auto orelse return null;
+        switch (a.nav) {
+            .waypoint => |w| {
+                const t = w.target() orelse return null;
+                return .{ .x = t.x, .y = t.y, .kind = @intFromEnum(t.kind) };
+            },
+            .maze => |m| return .{ .x = m.cfg.exit_x, .y = m.cfg.exit_y, .kind = 2 },
+        }
+    }
+
+    /// Waypoints reached (waypoint nav) or 1 once the maze is solved.
+    pub fn autoReached(self: *const Sim) u32 {
+        const a = self.auto orelse return 0;
+        return switch (a.nav) {
+            .waypoint => |w| w.reached,
+            .maze => |m| if (m.solved) 1 else 0,
+        };
+    }
+
+    pub fn autoSkipped(self: *const Sim) u32 {
+        const a = self.auto orelse return 0;
+        return switch (a.nav) {
+            .waypoint => |w| w.skipped,
+            .maze => 0,
+        };
+    }
+
+    /// 90-degree turns made by the maze solver (0 for other autopilots).
+    pub fn autoTurns(self: *const Sim) u32 {
+        const a = self.auto orelse return 0;
+        return switch (a.nav) {
+            .maze => |m| m.turns,
+            else => 0,
+        };
+    }
+
+    /// Simulated time at which the maze was solved, if it has been.
+    pub fn solvedAt(self: *const Sim) ?f64 {
+        const a = self.auto orelse return null;
+        return a.solved_at;
+    }
+
+    /// Which autopilot the model has, if any.
+    pub fn autoKind(self: *const Sim) ?AutoKind {
+        const a = self.auto orelse return null;
+        return switch (a.nav) {
+            .waypoint => .waypoint,
+            .maze => .maze,
+        };
+    }
+
+    /// Send the waypoint autopilot to (x, y). False for models without one (e.g. the maze).
+    pub fn gotoXY(self: *Sim, x: f64, y: f64) bool {
+        const a = &(self.auto orelse return false);
+        switch (a.nav) {
+            .waypoint => |*w| {
+                w.setClick(x, y);
+                return true;
+            },
+            .maze => return false,
+        }
+    }
+
+    pub fn cancelGoal(self: *Sim) void {
+        const a = &(self.auto orelse return);
+        switch (a.nav) {
+            .waypoint => |*w| w.clearClick(),
+            .maze => {},
+        }
+    }
+
+    // --- basics ---------------------------------------------------------------------------
 
     pub fn time(self: *const Sim) f64 {
         return self.data.*.time;

@@ -292,4 +292,39 @@ pub fn build(b: *std.Build) void {
     autotrace.root_module.addAnonymousImport("mobile_robot.mjb", .{ .root_source_file = atr_mjb });
     autotrace.root_module.linkLibrary(engine);
     b.step("autotrace", "Build the autopilot debug trace").dependOn(&b.addInstallArtifact(autotrace, .{}).step);
+
+    // --- mazetest: wall follower on the real robot in a maze (native). `-Dmaze=<xml>` picks the maze. ---
+    const maze_xml = b.option([]const u8, "maze", "maze MJCF used by mazetest (default models/maze.xml)") orelse "models/maze.xml";
+    const mz_run = b.addRunArtifact(mjcompile);
+    mz_run.addFileArg(b.path(maze_xml));
+    const mz_mjb = mz_run.addOutputFileArg("maze.mjb");
+    const mazetest = b.addExecutable(.{
+        .name = "mazetest",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/maze_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+        }),
+    });
+    mazetest.root_module.addAnonymousImport("maze.mjb", .{ .root_source_file = mz_mjb });
+    mazetest.root_module.linkLibrary(engine);
+    b.step("mazetest", "Build mazetest (zig-out/bin/mazetest)").dependOn(&b.addInstallArtifact(mazetest, .{}).step);
+
+    // --- mazetrace: debug trace of the maze solver (not part of the product) ---
+    const mt_run = b.addRunArtifact(mjcompile);
+    mt_run.addFileArg(b.path(maze_xml));
+    const mt_mjb = mt_run.addOutputFileArg("maze.mjb");
+    const mazetrace = b.addExecutable(.{
+        .name = "mazetrace",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/maze_trace.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+        }),
+    });
+    mazetrace.root_module.addAnonymousImport("maze.mjb", .{ .root_source_file = mt_mjb });
+    mazetrace.root_module.linkLibrary(engine);
+    b.step("mazetrace", "Build the maze solver debug trace").dependOn(&b.addInstallArtifact(mazetrace, .{}).step);
 }
