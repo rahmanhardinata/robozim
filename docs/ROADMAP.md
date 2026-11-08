@@ -19,6 +19,8 @@ Not started on purpose. When picked up:
    Still open: 2-DOF arm (deliberately left out of the first robot).
    (done) Autopilot: patrol + click-to-goal + avoidance, Manual/Auto toggle in the viewer.
    Open: a map-based planner (grid + A*) so the robot can leave U-shaped traps (see D-008).
+   (done) Maze: 8-sensor ultrasonic ring + cell-by-cell left-hand solver (D-009), tested on 9 mazes.
+   Open: a smarter solver (flood fill / mapping) that finds the SHORT way, not just any way.
 3. Mesh / heightfield geoms in the viewer.
 
 ## Later

@@ -60,7 +60,7 @@ export class Scene {
     if (!target) return;
     this.goal.position.x = target.x;
     this.goal.position.y = target.y;
-    const c = target.kind === 'click' ? 0xffc83d : 0x4cc2ff;     // amber = clicked, cyan = patrol
+    const c = { click: 0xffc83d, exit: 0x3ddc84, patrol: 0x4cc2ff }[target.kind] ?? 0x4cc2ff;   // amber = clicked, green = maze exit, cyan = patrol
     for (const m of this.goal.children) m.material.color.setHex(c);
   }
 

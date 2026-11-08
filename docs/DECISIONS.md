@@ -138,4 +138,5 @@ What did NOT work, and why (so nobody repeats it):
 - Assumes a grid maze with known cell pitch (`maze_size` numeric) and a perfect pose (as everywhere here).
 - Testing trap: `-Dmaze=<absolute path>` makes `zig build` fail and the OLD exe then keeps running, giving
   identical "passing" results for every maze. Use relative paths, delete the exe first, check the exit code.
-
+Browser check (V8 with the real simbot.js, `-u` unbuffered output): maze solved in 261.8 s with 32 turns,
+identical to the native run, so wasm and native are deterministic copies of each other.

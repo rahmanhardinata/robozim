@@ -31,7 +31,17 @@ Limits: it is reactive (no map), so it can fail to reach a goal behind a U-shape
 obstacles or through a gap narrower than ~0.8 m. After 90 s it gives up on that goal and goes
 back to patrolling.
 
-Native tests: `zig build robottest`, `zig build autotest` (then run `zig-out/bin/<name>`).
+## Maze
+Select **Maze (8 ultrasonic sensors)**. The robot carries a ring of 8 ultrasonic sensors, one every
+45 degrees (3 m range); the panel shows all 8 and their rays are drawn in the scene. Drive it with the
+keyboard, or press **Auto** (or `M`) and it solves the maze by itself with the left-hand rule: at each
+cell centre it reads the left / front / right walls, turns in place and drives exactly one cell.
+It reaches the green exit tile in about 4-5 minutes of simulated time (use the Speed slider).
+The maze is generated: `python tools/gen_maze.py --size 7 --seed 25` rewrites `models/maze.xml`
+(any `--size`, any `--seed`; dev tool, not part of `zig build`).
+
+Native tests: `zig build robottest`, `zig build autotest`, `zig build mazetest` (then run
+`zig-out/bin/<name>`). `zig build mazetest -Dmaze=<path relative to the repo>` tests another maze.
 
 ## Adding a model
 1. Put `models/<name>.xml` (MJCF) in the repo.

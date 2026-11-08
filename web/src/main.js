@@ -7,16 +7,24 @@ const status = (msg, isErr = false) => { $('status').textContent = msg; $('statu
 // view: camera position + look-at target for this model
 const MODELS = [
   ['mobile_robot', 'Mobile robot (arena)', { position: [0, -8.5, 6.5], target: [0, 0, 0] }],
+  ['maze', 'Maze (8 ultrasonic sensors)', { position: [0, -1.5, 9.5], target: [0, 0, 0] }],
   ['playground', 'Playground (box, sphere, capsule, cylinder)', { position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] }],
   ['falling_box', 'Falling box', { position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] }],
 ];
 
-// Range sensors the HUD/beam code looks for. Names come from models/mobile_robot.xml.
-const SENSORS = [
-  { sensor: 'range_front', site: 'site_front', label: 'Front' },
-  { sensor: 'range_left', site: 'site_left', label: 'Left +45°' },
-  { sensor: 'range_right', site: 'site_right', label: 'Right −45°' },
+// Ultrasonic ring, counter-clockwise from the front. The arena robot has the first, second and last
+// ones (front, +45, -45); the maze robot has all 8. Names come from the model XML files.
+const RING = [
+  { sensor: 'range_front', site: 'site_front', label: 'Front 0°' },
+  { sensor: 'range_left', site: 'site_left', label: 'Left 45°' },
+  { sensor: 'range_left90', site: 'site_left90', label: 'Left 90°' },
+  { sensor: 'range_rear_left', site: 'site_rear_left', label: 'Rear-left 135°' },
+  { sensor: 'range_rear', site: 'site_rear', label: 'Rear 180°' },
+  { sensor: 'range_rear_right', site: 'site_rear_right', label: 'Rear-right 225°' },
+  { sensor: 'range_right90', site: 'site_right90', label: 'Right 270°' },
+  { sensor: 'range_right', site: 'site_right', label: 'Right 315°' },
 ];
+const REQUIRED = new Set(['range_front', 'range_left', 'range_right']);   // a drivable robot has at least these
 const V_MAX = 0.6, W_MAX = 1.8;   // teleop speeds: m/s and rad/s
 
 let sim, scene, playing = true, speed = 1, last = 0, acc = 0;
@@ -35,8 +43,9 @@ async function loadModel(name) {
   acc = 0;
 
   // Is there a robot? (a sensor + site per entry, and a drive; pose is read from body "base")
-  const found = SENSORS.map((s) => ({ ...s, adr: sim.findSensor(s.sensor), siteId: sim.findSite(s.site) }));
-  const ok = found.every((s) => s.adr >= 0 && s.siteId >= 0) && sim.pose2d() !== null;
+  const all = RING.map((s) => ({ ...s, adr: sim.findSensor(s.sensor), siteId: sim.findSite(s.site) }));
+  const found = all.filter((s) => s.adr >= 0 && s.siteId >= 0);                // whichever of the ring exist
+  const ok = [...REQUIRED].every((n) => found.some((s) => s.sensor === n)) && sim.pose2d() !== null;
   robot = ok ? { sensors: found, max: sim.numeric('range_max', 6) } : null;
   scene.buildBeams(robot ? robot.sensors.length : 0);
   $('hud').hidden = !robot;
@@ -47,7 +56,7 @@ async function loadModel(name) {
 
   status(unsupported.length
     ? `loaded ${name}; geom types not drawn yet: ${unsupported.join(', ')}`
-    : `loaded ${name} (${sim.ngeom} geoms, dt=${sim.timestep}s)` + (robot ? ' — drive with WASD / arrow keys' : ''));
+    : `loaded ${name} (${sim.ngeom} geoms, ${robot ? robot.sensors.length + ' sensors, ' : ''}dt=${sim.timestep}s)` + (robot ? ' — drive with WASD / arrow keys' : ''));
 }
 
 function buildHud() {
@@ -70,7 +79,9 @@ function refreshModeUi() {
   $('mode-auto').disabled = !can;
   $('auto').hidden = !(robot && mode === 'auto');
   $('help-manual').hidden = mode === 'auto';
-  $('help-auto').hidden = mode !== 'auto';
+  const maze = sim.autoKind === 1;
+  $('help-auto').hidden = mode !== 'auto' || maze;
+  $('help-maze').hidden = mode !== 'auto' || !maze;
   if (mode !== 'auto') scene.setGoal(null);
 }
 
@@ -78,9 +89,12 @@ function setControlMode(m) {
   if (!robot || m === mode) return;
   if (!sim.setMode(m)) { status('this model has no autopilot', true); return; }
   mode = m;
+  if (m === 'auto') mazeStart = sim.time;
   keys.clear();
   refreshModeUi();
-  status(m === 'auto' ? 'auto: patrolling; click the floor to send the robot somewhere' : 'manual: drive with WASD / arrow keys');
+  status(m === 'auto'
+    ? (sim.autoKind === 1 ? 'auto: solving the maze with the left-hand rule' : 'auto: patrolling; click the floor to send the robot somewhere')
+    : 'manual: drive with WASD / arrow keys');
 }
 
 /** Teleop command from the held keys: [v, omega]. */
@@ -113,13 +127,26 @@ function updateRobotView() {
   $('pose').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  yaw ${(p.yaw * 180 / Math.PI).toFixed(0)}°`;
 }
 
+const STATE_LABEL = {
+  goto: 'Heading to target', avoid: 'Avoiding obstacle', backup: 'Backing up', arrived: 'Arrived',
+  look: 'Reading the walls', turn_left: 'Turning left', turn_right: 'Turning right',
+  turn_around: 'Dead end: turning around', drive: 'Driving one cell', solved: 'Solved!',
+};
+let mazeStart = 0;   // simulated time when auto mode was switched on (for the elapsed-time readout)
+
 function updateAutoView() {
   const st = sim.autoState, t = sim.autoTarget();
-  const label = { goto: 'Heading to target', avoid: 'Avoiding obstacle', backup: 'Backing up', arrived: 'Arrived' }[st] ?? st;
-  $('autostate').textContent = label;
+  $('autostate').textContent = STATE_LABEL[st] ?? st;
   $('autostate').dataset.state = st;
-  $('autotarget').textContent = t ? `${t.kind === 'click' ? 'Clicked goal' : 'Patrol point'}  (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : 'no target';
-  $('autocount').textContent = `reached ${sim.reached}` + (sim.skipped ? `   gave up on ${sim.skipped}` : '');
+  if (sim.autoKind === 1) {                              // maze solver
+    const done = sim.solvedAt;
+    $('autotarget').textContent = t ? `Exit at (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : '';
+    $('autocount').textContent = done !== null ? `Solved in ${(done - mazeStart).toFixed(0)} s, ${sim.turns} turns`
+      : `${(sim.time - mazeStart).toFixed(0)} s, ${sim.turns} turns`;
+  } else {
+    $('autotarget').textContent = t ? `${t.kind === 'click' ? 'Clicked goal' : 'Patrol point'}  (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : 'no target';
+    $('autocount').textContent = `reached ${sim.reached}` + (sim.skipped ? `   gave up on ${sim.skipped}` : '');
+  }
   scene.setGoal(t);
   $('cmd').textContent = '';
 }
@@ -167,7 +194,7 @@ async function main() {
   canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
   canvas.addEventListener('pointerup', (e) => {
     const d = down; down = null;
-    if (!d || mode !== 'auto' || !robot) return;
+    if (!d || mode !== 'auto' || !robot || sim.autoKind !== 0) return;     // click-to-goal: waypoint autopilot only
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5 || performance.now() - d.t > 500) return;
     const p = scene.pickFloor(e.clientX, e.clientY);
     if (!p || Math.abs(p.x) > ARENA_LIMIT || Math.abs(p.y) > ARENA_LIMIT) return;

@@ -100,7 +100,7 @@ fn addCompilerSources(b: *std.Build, mod: *std.Build.Module) void {
 }
 
 /// Models compiled to MJB by `zig build mjb`.
-const models = [_][]const u8{ "falling_box", "playground", "mobile_robot" };
+const models = [_][]const u8{ "falling_box", "playground", "mobile_robot", "maze" };
 
 /// Runtime engine static library for `target` (stubs.zig supplies symbols that live in the C++ compiler).
 fn addEngine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {

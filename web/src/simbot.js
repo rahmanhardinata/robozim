@@ -67,15 +67,21 @@ export class Simbot {
   get mode() { return this.x.simbot_mode() === 1 ? 'auto' : 'manual'; }
   goto(x, y) { return this.x.simbot_goto(x, y) === 0; }
   cancelGoal() { this.x.simbot_cancel_goal(); }
-  get autoState() { return ['goto', 'avoid', 'backup', 'arrived'][this.x.simbot_auto_state()] ?? null; }
+  /** 0 = waypoint patrol / click-to-goal, 1 = maze solver, null = none */
+  get autoKind() { const k = this.x.simbot_auto_kind(); return k < 0 ? null : k; }
+  // Waypoint states 0..3, maze states 4..9 (core/src/autopilot.zig, core/src/wallfollow.zig)
+  get autoState() { return ['goto', 'avoid', 'backup', 'arrived', 'look', 'turn_right', 'drive', 'turn_left', 'solved', 'turn_around'][this.x.simbot_auto_state()] ?? null; }
+  get turns() { return this.x.simbot_auto_turns(); }
+  /** simulated seconds at which the maze was solved, or null */
+  get solvedAt() { const t = this.x.simbot_solved_at(); return t < 0 ? null : t; }
   get reached() { return this.x.simbot_auto_reached(); }
   get skipped() { return this.x.simbot_auto_skipped(); }
-  /** @returns {{x:number,y:number,kind:'patrol'|'click'}|null} */
+  /** @returns {{x:number,y:number,kind:'patrol'|'click'|'exit'}|null} */
   autoTarget() {
     this._tgt ??= this.x.simbot_alloc(24);
     if (this.x.simbot_auto_target(this._tgt) !== 0) return null;
     const a = new Float64Array(this.memory.buffer, this._tgt, 3);
-    return { x: a[0], y: a[1], kind: a[2] === 1 ? 'click' : 'patrol' };
+    return { x: a[0], y: a[1], kind: ['patrol', 'click', 'exit'][a[2]] ?? 'patrol' };
   }
 
   sensorData() { return new Float64Array(this.memory.buffer, this.x.simbot_sensordata_ptr(), this.x.simbot_nsensordata()); }
