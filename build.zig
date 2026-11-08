@@ -1,43 +1,53 @@
 const std = @import("std");
 
-// MuJoCo runtime engine sources (src/engine/CMakeLists.txt, minus headers).
-// The compiler (src/user, src/xml) is deliberately NOT built here: it is C++
-// heavy and only needed by the native `mjcompile` tool (XML -> MJB).
+// ---------------------------------------------------------------------------
+// Source lists, taken from MuJoCo 4.0.0's CMakeLists (headers omitted).
+// ---------------------------------------------------------------------------
+
+// Runtime engine (src/engine). Built for every target.
 const engine_c = [_][]const u8{
-    "engine_callback.c",         "engine_collision_box.c",   "engine_collision_continuous.c",
-    "engine_collision_convex.c", "engine_collision_driver.c", "engine_collision_flex.c",
+    "engine_callback.c",         "engine_collision_box.c",      "engine_collision_continuous.c",
+    "engine_collision_convex.c", "engine_collision_driver.c",   "engine_collision_flex.c",
     "engine_collision_gjk.c",    "engine_collision_primitive.c", "engine_collision_sdf.c",
-    "engine_core_constraint.c",  "engine_core_smooth.c",     "engine_core_util.c",
-    "engine_derivative.c",       "engine_derivative_fd.c",   "engine_forward.c",
-    "engine_init.c",             "engine_inverse.c",         "engine_io.c",
-    "engine_ipc.c",              "engine_island.c",          "engine_memory.c",
-    "engine_metric.c",           "engine_name.c",            "engine_passive.c",
-    "engine_print.c",            "engine_ray.c",             "engine_sensor.c",
-    "engine_setconst.c",         "engine_sleep.c",           "engine_solver.c",
-    "engine_support.c",          "engine_util_blas.c",       "engine_util_errmem.c",
-    "engine_util_misc.c",        "engine_util_solve.c",      "engine_util_sparse.c",
-    "engine_util_spatial.c",     "engine_vis_init.c",        "engine_vis_interact.c",
+    "engine_core_constraint.c",  "engine_core_smooth.c",        "engine_core_util.c",
+    "engine_derivative.c",       "engine_derivative_fd.c",      "engine_forward.c",
+    "engine_init.c",             "engine_inverse.c",            "engine_io.c",
+    "engine_ipc.c",              "engine_island.c",             "engine_memory.c",
+    "engine_metric.c",           "engine_name.c",               "engine_passive.c",
+    "engine_print.c",            "engine_ray.c",                "engine_sensor.c",
+    "engine_setconst.c",         "engine_sleep.c",              "engine_solver.c",
+    "engine_support.c",          "engine_util_blas.c",          "engine_util_errmem.c",
+    "engine_util_misc.c",        "engine_util_solve.c",         "engine_util_sparse.c",
+    "engine_util_spatial.c",     "engine_vis_init.c",           "engine_vis_interact.c",
     "engine_vis_visualize.c",
 };
-const engine_cc = [_][]const u8{
-    "engine_crossplatform.cc", "engine_plugin.cc", "engine_thread.cc",
-};
-// engine_thread.cc is replaced by core/src/wasm_thread.zig on wasm32-wasi.
+const engine_cc = [_][]const u8{ "engine_crossplatform.cc", "engine_plugin.cc", "engine_thread.cc" };
+// engine_thread.cc is replaced by core/src/wasm_thread.zig on wasm32-wasi (D-004).
 const engine_cc_wasi = [_][]const u8{ "engine_crossplatform.cc", "engine_plugin.cc" };
 const ccd_c = [_][]const u8{ "ccd.c", "mpr.c", "polytope.c", "support.c", "vec3.c" };
+
+// Model compiler (src/user + src/xml): native-only, used by tools/mjcompile.
+const user_cc = [_][]const u8{
+    "user_api.cc",        "user_cache.cc",   "user_flexcomp.cc", "user_mesh.cc",
+    "user_model.cc",      "user_objects.cc", "user_resolver.cc", "user_resource.cc",
+    "user_threadpool.cc", "user_util.cc",    "user_vfs.cc",
+};
+const user_c = [_][]const u8{"user_init.c"};
+const xml_cc = [_][]const u8{
+    "xml_api.cc",           "xml_base.cc",           "xml_global.cc", "xml.cc",
+    "xml_native_reader.cc", "xml_numeric_format.cc", "xml_native_writer.cc",
+    "xml_urdf.cc",          "xml_util.cc",
+};
+const qhull_c = [_][]const u8{
+    "accessors_r.c", "geom2_r.c", "geom_r.c",  "global_r.c",  "io_r.c",         "libqhull_r.c",
+    "mem_r.c",       "merge_r.c", "poly2_r.c", "poly_r.c",    "qset_r.c",       "random_r.c",
+    "rboxlib_r.c",   "stat_r.c",  "user_r.c",  "usermem_r.c", "userprintf_r.c", "userprintf_rbox_r.c",
+};
 
 const c_flags = [_][]const u8{ "-std=c11", "-fno-sanitize=undefined" };
 const cc_flags = [_][]const u8{ "-std=c++20", "-fno-sanitize=undefined" };
 
-/// Static library with the MuJoCo runtime engine + libccd for `target`.
-fn addMujocoEngine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
-    const mod = b.createModule(.{
-        .root_source_file = b.path("core/src/stubs.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .link_libcpp = true,
-    });
+fn addIncludes(b: *std.Build, mod: *std.Build.Module) void {
     mod.addIncludePath(b.path("third_party/mujoco/include"));
     mod.addIncludePath(b.path("third_party/mujoco/src"));
     mod.addIncludePath(b.path("third_party/libccd/src"));
@@ -45,29 +55,68 @@ fn addMujocoEngine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
     mod.addCMacro("_GNU_SOURCE", "1");
     mod.addCMacro("CCD_STATIC_DEFINE", "1");
     mod.addCMacro("MJ_STATIC", "1");
+}
 
-    const is_wasi = target.result.os.tag == .wasi;
-    if (is_wasi) mod.addCMacro("_POSIX_C_SOURCE", "200809L"); // enables localtime_r (engine_util_errmem.c)
+/// Runtime engine + libccd sources into `mod`.
+fn addEngineSources(b: *std.Build, mod: *std.Build.Module, is_wasi: bool) void {
+    addIncludes(b, mod);
+    if (is_wasi) mod.addCMacro("_POSIX_C_SOURCE", "200809L"); // localtime_r (engine_util_errmem.c)
 
-    mod.addCSourceFiles(.{ .root = b.path("third_party/mujoco/src/engine"), .files = &engine_c, .flags = &c_flags });
+    const root = b.path("third_party/mujoco/src/engine");
+    mod.addCSourceFiles(.{ .root = root, .files = &engine_c, .flags = &c_flags });
     if (is_wasi) {
-        // D-004: no std::thread / std::mutex in WASI libc++.
-        const shim = "core/wasm_shim/no_threads_mutex.h"; // relative to the build root (compiler cwd)
-        const wasi_cc_flags = [_][]const u8{ "-std=c++20", "-fno-sanitize=undefined", "-include", shim };
-        mod.addCSourceFiles(.{ .root = b.path("third_party/mujoco/src/engine"), .files = &engine_cc_wasi, .flags = &wasi_cc_flags });
+        // D-004: WASI libc++ has no std::thread / std::mutex.
+        const shim = "core/wasm_shim/no_threads_mutex.h"; // relative to build root (compiler cwd)
+        const flags = [_][]const u8{ "-std=c++20", "-fno-sanitize=undefined", "-include", shim };
+        mod.addCSourceFiles(.{ .root = root, .files = &engine_cc_wasi, .flags = &flags });
     } else {
-        mod.addCSourceFiles(.{ .root = b.path("third_party/mujoco/src/engine"), .files = &engine_cc, .flags = &cc_flags });
+        mod.addCSourceFiles(.{ .root = root, .files = &engine_cc, .flags = &cc_flags });
     }
     mod.addCSourceFiles(.{ .root = b.path("third_party/libccd/src"), .files = &ccd_c, .flags = &c_flags });
+}
 
-    return b.addLibrary(.{ .name = "mujoco_engine", .root_module = mod, .linkage = .static });
+/// Model compiler sources + third-party deps into `mod` (native only).
+fn addCompilerSources(b: *std.Build, mod: *std.Build.Module) void {
+    mod.addIncludePath(b.path("third_party/qhull/src"));
+    mod.addIncludePath(b.path("third_party/qhull/src/libqhull_r"));
+    mod.addIncludePath(b.path("third_party/lodepng"));
+    mod.addIncludePath(b.path("third_party/tinyxml2"));
+    mod.addIncludePath(b.path("third_party/tinyobjloader"));
+    mod.addIncludePath(b.path("third_party/MarchingCubeCpp"));
+    mod.addCMacro("MC_IMPLEM_ENABLE", "1");
+
+    const mj = b.path("third_party/mujoco");
+    mod.addCSourceFiles(.{ .root = mj.path(b, "src/user"), .files = &user_cc, .flags = &cc_flags });
+    mod.addCSourceFiles(.{ .root = mj.path(b, "src/user"), .files = &user_c, .flags = &c_flags });
+    mod.addCSourceFiles(.{ .root = mj.path(b, "src/xml"), .files = &xml_cc, .flags = &cc_flags });
+    // Mesh decoders register themselves from static initialisers, so they must
+    // be compiled straight into the executable (not a static library).
+    const obj_flags = [_][]const u8{ "-std=c++20", "-fno-sanitize=undefined", "-DTINYOBJLOADER_IMPLEMENTATION" };
+    mod.addCSourceFiles(.{ .root = mj.path(b, "plugin"), .files = &.{ "stl_decoder/stl_decoder.cc", "gmsh_decoder/gmsh_decoder.cc" }, .flags = &cc_flags });
+    mod.addCSourceFiles(.{ .root = mj.path(b, "plugin"), .files = &.{"obj_decoder/obj_decoder.cc"}, .flags = &obj_flags });
+    mod.addCSourceFiles(.{ .root = b.path("third_party/qhull/src/libqhull_r"), .files = &qhull_c, .flags = &c_flags });
+    mod.addCSourceFiles(.{ .root = b.path("third_party/lodepng"), .files = &.{"lodepng.cpp"}, .flags = &cc_flags });
+    mod.addCSourceFiles(.{ .root = b.path("third_party/tinyxml2"), .files = &.{"tinyxml2.cpp"}, .flags = &cc_flags });
 }
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const is_wasi = target.result.os.tag == .wasi;
 
-    const engine = addMujocoEngine(b, target, optimize);
+    // --- Runtime engine static library (stubs for symbols that live in the C++ compiler) ---
+    const engine_mod = b.createModule(.{
+        .root_source_file = b.path("core/src/stubs.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .link_libcpp = true,
+    });
+    addEngineSources(b, engine_mod, is_wasi);
+    const engine = b.addLibrary(.{ .name = "mujoco_engine", .root_module = engine_mod, .linkage = .static });
+
+    const engine_step = b.step("engine", "Build only the MuJoCo engine static library");
+    engine_step.dependOn(&b.addInstallArtifact(engine, .{}).step);
 
     // mujoco.h -> Zig module, via the build system's translate-c step.
     const tc = b.addTranslateC(.{
@@ -78,9 +127,7 @@ pub fn build(b: *std.Build) void {
     tc.addIncludePath(b.path("third_party/mujoco/include"));
     tc.defineCMacro("MJ_STATIC", "1");
 
-    const engine_step = b.step("engine", "Build only the MuJoCo engine static library");
-    engine_step.dependOn(&b.addInstallArtifact(engine, .{}).step);
-
+    // --- Link prototype ---
     const proto = b.addExecutable(.{
         .name = "proto",
         .root_module = b.createModule(.{
@@ -93,6 +140,56 @@ pub fn build(b: *std.Build) void {
     proto.root_module.linkLibrary(engine);
 
     const proto_step = b.step("proto", "Build + run the MuJoCo link prototype");
-    const run = b.addRunArtifact(proto);
-    proto_step.dependOn(&run.step);
+    proto_step.dependOn(&b.addRunArtifact(proto).step);
+
+    // --- mjcompile: XML -> MJB (always native, even when cross-targeting wasm) ---
+    const host = b.graph.host;
+    const mjc_mod = b.createModule(.{
+        .root_source_file = b.path("tools/mjcompile/main.zig"),
+        .target = host,
+        .optimize = optimize,
+        .link_libc = true,
+        .link_libcpp = true,
+    });
+    addEngineSources(b, mjc_mod, false);
+    addCompilerSources(b, mjc_mod);
+    const mjc_tc = b.addTranslateC(.{
+        .root_source_file = b.path("tools/mjcompile/c.h"),
+        .target = host,
+        .optimize = optimize,
+    });
+    mjc_tc.addIncludePath(b.path("third_party/mujoco/include"));
+    mjc_tc.defineCMacro("MJ_STATIC", "1");
+    mjc_mod.addImport("c", mjc_tc.createModule());
+    const mjcompile = b.addExecutable(.{ .name = "mjcompile", .root_module = mjc_mod });
+
+    const mjc_step = b.step("mjcompile", "Build the native XML->MJB compiler tool");
+    mjc_step.dependOn(&b.addInstallArtifact(mjcompile, .{}).step);
+
+    // --- mjb: compile models/*.xml -> zig-out/models/*.mjb ---
+    const mjb_step = b.step("mjb", "Compile models/*.xml to MJB");
+    for ([_][]const u8{"falling_box"}) |name| {
+        const run = b.addRunArtifact(mjcompile);
+        run.addFileArg(b.path(b.fmt("models/{s}.xml", .{name})));
+        const out = run.addOutputFileArg(b.fmt("{s}.mjb", .{name}));
+        mjb_step.dependOn(&b.addInstallFileWithDir(out, .{ .custom = "models" }, b.fmt("{s}.mjb", .{name})).step);
+    }
+
+    // --- simtest: end-to-end physics check (embeds the compiled MJB) ---
+    const st_run = b.addRunArtifact(mjcompile);
+    st_run.addFileArg(b.path("models/falling_box.xml"));
+    const st_mjb = st_run.addOutputFileArg("falling_box.mjb");
+    const simtest = b.addExecutable(.{
+        .name = "simtest",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/sim_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "mujoco_c", .module = tc.createModule() }},
+        }),
+    });
+    simtest.root_module.addAnonymousImport("falling_box.mjb", .{ .root_source_file = st_mjb });
+    simtest.root_module.linkLibrary(engine);
+    const simtest_step = b.step("simtest", "Build simtest (runs it when the target is native)");
+    simtest_step.dependOn(&b.addInstallArtifact(simtest, .{}).step);
 }

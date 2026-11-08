@@ -41,3 +41,24 @@ User picked option 1 of D-003. Workarounds, all outside `third_party/`:
   proc_exit, environ_*). No simulation logic goes in JS.
 Verified: `zig build proto -Dtarget=wasm32-wasi` links; running the .wasm under
 wasmtime prints `mujoco version: 4000000 (4.0.0)`.
+
+## D-005 — mjcompile (XML -> MJB) and its dependencies (2026-11-08)
+`tools/mjcompile` is a native tool that builds MuJoCo's full model compiler
+(src/user, src/xml, mesh decoders in plugin/) with Zig. Its third-party deps are
+submodules pinned to the exact commits MuJoCo's cmake/MujocoDependencies.cmake uses:
+tinyxml2, tinyobjloader, qhull, lodepng, MarchingCubeCpp (+ libccd, see D-001).
+Notes:
+- Everything is compiled straight into the executable (not a static lib) because the
+  stl/obj/gmsh decoders self-register from static initialisers (`mjPLUGIN_LIB_INIT`)
+  and a linker would drop unreferenced archive members.
+- `tiny_obj_loader.cc` is not compiled; `obj_decoder.cc` gets
+  `-DTINYOBJLOADER_IMPLEMENTATION` instead (as in MuJoCo's own CMake).
+- mjcompile always targets the host, even with `-Dtarget=wasm32-wasi`.
+- `main` is `pub export fn main` (C-style) to avoid std.Io API churn in Zig 0.17.
+- `zig build mjb` prints "failed command" after a successful run because the tool
+  writes to stdout; exit code is 0 and the file is produced. Cosmetic.
+
+Verified (`tools/sim_test.zig`, same source on both targets): a box dropped from
+z=1.0 m for 1000 steps (dt=0.002) rests at z=0.0999 (expected 0.1).
+- native:      `zig build simtest` -> OK
+- wasm32-wasi: `zig build simtest -Dtarget=wasm32-wasi` run under wasmtime -> identical output
