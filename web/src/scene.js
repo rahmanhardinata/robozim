@@ -15,6 +15,7 @@ export class Scene {
     this.camera.position.set(2.2, -2.6, 1.6);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(0, 0, 0.5);
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.02;   // never orbit below the floor (z-up)
     this.controls.update();
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x303844, 1.1));

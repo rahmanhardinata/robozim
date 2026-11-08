@@ -79,4 +79,7 @@ z=1.0 m for 1000 steps (dt=0.002) rests at z=0.0999 (expected 0.1).
 Verification done without a browser (none available in the dev environment): the real
 `wasi.js` + `simbot.js` ran against the real `simbot.wasm` inside V8 (mini-racer),
 stepping both models; resting heights matched geometry (box .100, sphere .120, capsule
-.070, cylinder .090). Rendering (Three.js/WebGL) is NOT covered by that test.
+.070, cylinder .090). Rendering was then confirmed by the user's screenshots (Chrome,
+2026-11-08): all four primitives drawn and at rest on the floor.
+Learned from them: the viewer reads colours from the geom (geom_rgba), NOT from MJCF
+`<material>`, so set `rgba` on geoms; orbit is clamped above the floor (maxPolarAngle).

@@ -14,7 +14,7 @@ Not started on purpose. When picked up:
 - Policy inference in browser/HIL (`core/src/policy/mlp.zig`, ONNX Runtime Web) comes after.
 
 ## Next (active)
-1. Confirm the browser viewer renders correctly (WebGL part is unverified, see D-006).
+1. (done) Browser viewer confirmed rendering correctly.
 2. Actuators + control in the API, then a real robot model (differential-drive base and/or
    2-DOF arm, like the archived prototype in `_legacy/`).
 3. Mesh / heightfield geoms in the viewer.
