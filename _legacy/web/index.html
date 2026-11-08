@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>robozim - 3D Web Robotics Simulator (Zig WASM + Python)</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body {
+            background-color: #0b0f19;
+            color: #e0e6ed;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* HUD OVERLAY */
+        #hud {
+            position: absolute;
+            top: 16px;
+            left: 16px;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 10;
+        }
+
+        .panel {
+            background: rgba(13, 21, 38, 0.85);
+            border: 1px solid rgba(0, 240, 255, 0.35);
+            border-radius: 8px;
+            padding: 14px 18px;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+            min-width: 300px;
+        }
+
+        .header-title {
+            font-size: 16px;
+            font-weight: 800;
+            letter-spacing: 1.5px;
+            color: #00f0ff;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
+            border-bottom: 1px solid rgba(0, 240, 255, 0.2);
+            padding-bottom: 6px;
+        }
+
+        .badge {
+            font-size: 10px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+        .badge-active { background: rgba(0, 255, 128, 0.2); color: #00ff80; border: 1px solid #00ff80; }
+        .badge-warn   { background: rgba(255, 184, 0, 0.2); color: #ffb800; border: 1px solid #ffb800; }
+        .badge-err    { background: rgba(255, 68, 68, 0.2); color: #ff4444; border: 1px solid #ff4444; }
+
+        .telemetry-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            margin: 4px 0;
+            color: #94a3b8;
+        }
+        .telemetry-val {
+            font-family: 'Consolas', 'Courier New', monospace;
+            font-weight: bold;
+            color: #f8fafc;
+        }
+
+        /* SENSOR BAR */
+        .sensor-container {
+            margin-top: 8px;
+        }
+        .sensor-label {
+            font-size: 11px;
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 2px;
+        }
+        .bar-bg {
+            background: #1e293b;
+            border-radius: 3px;
+            height: 6px;
+            width: 100%;
+            overflow: hidden;
+            margin-bottom: 6px;
+        }
+        .bar-fill {
+            height: 100%;
+            background: #00f0ff;
+            width: 50%;
+            transition: width 0.05s ease, background 0.2s ease;
+        }
+
+        /* KAMERA CONTROLS */
+        .cam-btn {
+            flex: 1;
+            padding: 5px 8px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 4px;
+            color: #94a3b8;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .cam-btn:hover {
+            background: #334155;
+            color: #00f0ff;
+        }
+        .cam-btn.active {
+            background: rgba(0, 240, 255, 0.2);
+            color: #00f0ff;
+            border-color: #00f0ff;
+        }
+
+        /* INSTRUCTION HELP (BOTTOM RIGHT) */
+        #help-panel {
+            position: absolute;
+            bottom: 16px;
+            right: 16px;
+            background: rgba(13, 21, 38, 0.85);
+            border: 1px solid rgba(148, 163, 184, 0.3);
+            border-radius: 8px;
+            padding: 12px 16px;
+            font-size: 11px;
+            color: #94a3b8;
+            backdrop-filter: blur(8px);
+            z-index: 10;
+        }
+        .key {
+            display: inline-block;
+            padding: 1px 5px;
+            background: #1e293b;
+            border: 1px solid #475569;
+            border-radius: 3px;
+            color: #f1f5f9;
+            font-family: monospace;
+            font-weight: bold;
+        }
+    </style>
+    <!-- Three.js & OrbitControls dari CDN Resmi -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+    <div id="hud">
+        <div class="panel">
+            <div class="header-title">
+                <span>◆ ROBOZIM STUDIO 3D</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Engine Fisika:</span>
+                <span id="badge-wasm" class="badge badge-warn">MEMUAT WASM...</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Koneksi Python (WS):</span>
+                <span id="badge-ws" class="badge badge-warn">MENUNGGU PYTHON...</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Mode Kontrol:</span>
+                <span id="badge-mode" class="badge badge-active">KEYBOARD / AUTO</span>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="header-title" style="font-size: 13px;">
+                <span>TELEMETRI KINEMATIKA & POSE</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Posisi Dunia (X, Y):</span>
+                <span id="val-pos" class="telemetry-val">0.00 m, 0.00 m</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Heading (Yaw):</span>
+                <span id="val-yaw" class="telemetry-val">0.0° (0.00 rad)</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Kecepatan Linier:</span>
+                <span id="val-vel" class="telemetry-val">0.00 m/s</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Lengan (Bahu / Siku):</span>
+                <span id="val-arm" class="telemetry-val">0.0° / 0.0°</span>
+            </div>
+            <div class="telemetry-row">
+                <span>Ujung Capit (EE X, Z):</span>
+                <span id="val-ee" class="telemetry-val">0.00 m, 0.28 m</span>
+            </div>
+
+            <div class="sensor-container">
+                <div class="sensor-label">
+                    <span>Sensor Jarak Depan</span>
+                    <span id="dist-front-val" class="telemetry-val">5.00 m</span>
+                </div>
+                <div class="bar-bg"><div id="bar-front" class="bar-fill"></div></div>
+
+                <div class="sensor-label">
+                    <span>Sensor Kiri (+45°)</span>
+                    <span id="dist-left-val" class="telemetry-val">5.00 m</span>
+                </div>
+                <div class="bar-bg"><div id="bar-left" class="bar-fill"></div></div>
+
+                <div class="sensor-label">
+                    <span>Sensor Kanan (-45°)</span>
+                    <span id="dist-right-val" class="telemetry-val">5.00 m</span>
+                </div>
+                <div class="bar-bg"><div id="bar-right" class="bar-fill"></div></div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="header-title" style="font-size: 13px;">
+                <span>SUDUT PANDANG KAMERA</span>
+            </div>
+            <div style="display: flex; gap: 6px; pointer-events: auto;">
+                <button id="btn-cam-orbit" class="cam-btn active" onclick="setCameraMode('orbit')">3D Orbit</button>
+                <button id="btn-cam-top" class="cam-btn" onclick="setCameraMode('top')">Top-Down</button>
+                <button id="btn-cam-fpv" class="cam-btn" onclick="setCameraMode('fpv')">Ikuti Robot (FPV)</button>
+            </div>
+            <div style="font-size: 11px; color: #94a3b8; margin-top: 8px; display: flex; justify-content: space-between;">
+                <span>Target Waypoint:</span>
+                <span id="val-waypoint" class="telemetry-val" style="color: #00ff88;">(Klik di lantai 3D)</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="help-panel">
+        <div style="font-weight: bold; color: #00f0ff; margin-bottom: 4px;">PANDUAN INTERAKSI:</div>
+        <div>Navigasi Roda: <span class="key">W</span> <span class="key">A</span> <span class="key">S</span> <span class="key">D</span> / <span class="key">▲</span> <span class="key">◄</span> <span class="key">▼</span> <span class="key">►</span></div>
+        <div>Lengan Bahu: <span class="key">I</span> / <span class="key">K</span> | Siku: <span class="key">J</span> / <span class="key">L</span></div>
+        <div>Mode Kamera: <span class="key">1</span> Orbit | <span class="key">2</span> Top-Down | <span class="key">3</span> FPV</div>
+        <div>Klik Lantai: <span style="color: #00ff88;">Tempatkan Target Waypoint</span></div>
+        <div>Reset Posisi: <span class="key">R</span></div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <script>
+        // ----------------------------------------------------------- 1. Three.js Scene Setup
+        const container = document.getElementById("canvas-container");
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0f1d);
+        scene.fog = new THREE.FogExp2(0x0a0f1d, 0.04);
+
+        const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, -5.5, 4.8);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.target.set(0, 0, 0);
+
+        // Pencahayaan
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xddeeff, 0.9);
+        dirLight.position.set(5, 5, 10);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        scene.add(dirLight);
+
+        // Lantai Grid Cyber
+        const grid = new THREE.GridHelper(10, 20, 0x00f0ff, 0x1e293b);
+        grid.rotation.x = Math.PI / 2;
+        scene.add(grid);
+
+        // Batas Dinding Arena (9m x 9m Course - Bound: 4.5m)
+        const arenaBound = 4.5;
+        const wallMat = new THREE.MeshStandardMaterial({
+            color: 0x00f0ff,
+            transparent: true,
+            opacity: 0.12,
+            roughness: 0.5
+        });
+        const wallGeom = new THREE.BoxGeometry(arenaBound * 2, arenaBound * 2, 0.6);
+        const wallMesh = new THREE.Mesh(wallGeom, wallMat);
+        wallMesh.position.set(0, 0, 0.3);
+        const wallEdges = new THREE.LineSegments(
+            new THREE.EdgesGeometry(wallGeom),
+            new THREE.LineBasicMaterial({ color: 0x00f0ff, linewidth: 2 })
+        );
+        wallMesh.add(wallEdges);
+        scene.add(wallMesh);
+
+        // 4 Pylon Menara di Sudut Arena
+        const cornerCoords = [
+            [arenaBound, arenaBound], [-arenaBound, arenaBound],
+            [arenaBound, -arenaBound], [-arenaBound, -arenaBound]
+        ];
+        cornerCoords.forEach(([cx, cy]) => {
+            const pylon = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.12, 0.16, 1.2, 16),
+                new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8 })
+            );
+            pylon.rotation.x = Math.PI / 2;
+            pylon.position.set(cx, cy, 0.6);
+            const beacon = new THREE.Mesh(
+                new THREE.SphereGeometry(0.08, 12, 12),
+                new THREE.MeshStandardMaterial({ color: 0x00f0ff, emissive: 0x00f0ff, emissiveIntensity: 0.9 })
+            );
+            beacon.position.y = 0.6;
+            pylon.add(beacon);
+            scene.add(pylon);
+        });
+
+        // ----------------------------------------------------------- 2. Objek Rintangan 3D Lengkap
+        const obstaclesGroup = new THREE.Group();
+        scene.add(obstaclesGroup);
+
+        // 1. Kotak Kargo Merah (1.6, 0.0)
+        const box1 = new THREE.Mesh(
+            new THREE.BoxGeometry(0.7, 0.7, 0.6),
+            new THREE.MeshStandardMaterial({ color: 0xe63946, metalness: 0.4, roughness: 0.3 })
+        );
+        box1.position.set(1.6, 0.0, 0.3);
+        box1.castShadow = true;
+        // Strip dekorasi kargo
+        const box1Stripe = new THREE.Mesh(
+            new THREE.BoxGeometry(0.72, 0.15, 0.62),
+            new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.4 })
+        );
+        box1.add(box1Stripe);
+        obstaclesGroup.add(box1);
+
+        // 2. Silinder Reaktor Oranye (-1.4, 1.4)
+        const cyl1 = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.4, 0.4, 0.9, 24),
+            new THREE.MeshStandardMaterial({ color: 0xf77f00, metalness: 0.5, roughness: 0.3 })
+        );
+        cyl1.rotation.x = Math.PI / 2;
+        cyl1.position.set(-1.4, 1.4, 0.45);
+        cyl1.castShadow = true;
+        // Ring reaktor bercahaya
+        const cyl1Ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.42, 0.03, 8, 24),
+            new THREE.MeshStandardMaterial({ color: 0x00f0ff, emissive: 0x00f0ff, emissiveIntensity: 0.8 })
+        );
+        cyl1.add(cyl1Ring);
+        obstaclesGroup.add(cyl1);
+
+        // 3. Balok Barrier Ungu / Beton (0.0, -1.8)
+        const box2 = new THREE.Mesh(
+            new THREE.BoxGeometry(1.4, 0.5, 0.5),
+            new THREE.MeshStandardMaterial({ color: 0x7209b7, metalness: 0.2, roughness: 0.6 })
+        );
+        box2.position.set(0.0, -1.8, 0.25);
+        box2.castShadow = true;
+        obstaclesGroup.add(box2);
+
+        // 4. Pilar Menara Struktur Timur Laut (2.2, 2.2)
+        const tower1 = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.32, 0.32, 1.8, 20),
+            new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.2 })
+        );
+        tower1.rotation.x = Math.PI / 2;
+        tower1.position.set(2.2, 2.2, 0.9);
+        tower1.castShadow = true;
+        const beacon1 = new THREE.Mesh(
+            new THREE.SphereGeometry(0.12, 16, 16),
+            new THREE.MeshStandardMaterial({ color: 0x00f0ff, emissive: 0x00f0ff, emissiveIntensity: 1.0 })
+        );
+        beacon1.position.y = 0.95;
+        tower1.add(beacon1);
+        obstaclesGroup.add(tower1);
+
+        // 5. Pilar Menara Struktur Barat Daya (-2.2, -2.2)
+        const tower2 = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.32, 0.32, 1.8, 20),
+            new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.2 })
+        );
+        tower2.rotation.x = Math.PI / 2;
+        tower2.position.set(-2.2, -2.2, 0.9);
+        tower2.castShadow = true;
+        const beacon2 = new THREE.Mesh(
+            new THREE.SphereGeometry(0.12, 16, 16),
+            new THREE.MeshStandardMaterial({ color: 0xffb800, emissive: 0xffb800, emissiveIntensity: 1.0 })
+        );
+        beacon2.position.y = 0.95;
+        tower2.add(beacon2);
+        obstaclesGroup.add(tower2);
+
+        // 6. Kontainer Logistik Biru (-1.8, -1.3)
+        const containerBox = new THREE.Mesh(
+            new THREE.BoxGeometry(1.0, 0.7, 0.65),
+            new THREE.MeshStandardMaterial({ color: 0x0077b6, metalness: 0.3, roughness: 0.4 })
+        );
+        containerBox.position.set(-1.8, -1.3, 0.325);
+        containerBox.castShadow = true;
+        obstaclesGroup.add(containerBox);
+
+        // 7. Dinding Partisi Lab (0.8, 2.0)
+        const partitionWall = new THREE.Mesh(
+            new THREE.BoxGeometry(0.4, 1.4, 0.75),
+            new THREE.MeshStandardMaterial({ color: 0x06d6a0, metalness: 0.1, roughness: 0.3, transparent: true, opacity: 0.85 })
+        );
+        partitionWall.position.set(0.8, 2.0, 0.375);
+        partitionWall.castShadow = true;
+        obstaclesGroup.add(partitionWall);
+
+        // 8. Barikade Lab Barat (-2.6, 0.2)
+        const barricade = new THREE.Mesh(
+            new THREE.BoxGeometry(0.5, 1.1, 0.5),
+            new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5, roughness: 0.5 })
+        );
+        barricade.position.set(-2.6, 0.2, 0.25);
+        barricade.castShadow = true;
+        obstaclesGroup.add(barricade);
+
+        // 9. Drum Industri Kuning (2.2, -1.3)
+        const drum = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.3, 0.3, 0.75, 20),
+            new THREE.MeshStandardMaterial({ color: 0xffd166, metalness: 0.4, roughness: 0.4 })
+        );
+        drum.rotation.x = Math.PI / 2;
+        drum.position.set(2.2, -1.3, 0.375);
+        drum.castShadow = true;
+        obstaclesGroup.add(drum);
+
+        // ----------------------------------------------------------- 3. Model Robot Desain Baru (Sci-Fi AMR)
+        const robot = new THREE.Group();
+        scene.add(robot);
+
+        // A. Chassis Utama (Armored Bodywork)
+        const chassisMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 });
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.08), chassisMat);
+        chassis.position.z = 0.06;
+        chassis.castShadow = true;
+        robot.add(chassis);
+
+        // Top Armor Deck (Aksen Cyber Cyan)
+        const deckMat = new THREE.MeshStandardMaterial({ color: 0x00f0ff, metalness: 0.3, roughness: 0.2, emissive: 0x00f0ff, emissiveIntensity: 0.2 });
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.03), deckMat);
+        deck.position.set(-0.02, 0, 0.105);
+        robot.add(deck);
+
+        // Lampu Depan LED (Dual Headlights dengan Spotlight)
+        const headlightGeom = new THREE.CylinderGeometry(0.018, 0.018, 0.02, 16);
+        const headlightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x00f0ff, emissiveIntensity: 2.0 });
+
+        const headlightLeft = new THREE.Mesh(headlightGeom, headlightMat);
+        headlightLeft.rotation.x = Math.PI / 2;
+        headlightLeft.position.set(0.17, 0.07, 0.06);
+        robot.add(headlightLeft);
+
+        const headlightRight = new THREE.Mesh(headlightGeom, headlightMat);
+        headlightRight.rotation.x = Math.PI / 2;
+        headlightRight.position.set(0.17, -0.07, 0.06);
+        robot.add(headlightRight);
+
+        // Sorot Lampu Depan (SpotLight)
+        const spotLight = new THREE.SpotLight(0x00f0ff, 1.5, 4.0, Math.PI / 6, 0.4);
+        spotLight.position.set(0.2, 0, 0.1);
+        const spotTarget = new THREE.Object3D();
+        spotTarget.position.set(1.5, 0, 0);
+        robot.add(spotTarget);
+        spotLight.target = spotTarget;
+        robot.add(spotLight);
+
+        // Lampu Belakang (Red Taillights)
+        const taillightMat = new THREE.MeshStandardMaterial({ color: 0xff3b30, emissive: 0xff3b30, emissiveIntensity: 1.5 });
+        const taillight = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.18, 0.015), taillightMat);
+        taillight.position.set(-0.17, 0, 0.06);
+        robot.add(taillight);
+
+        // B. LiDAR Scanner Puck yang Berputar 360°
+        const lidarBase = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.035, 0.04, 0.03, 16),
+            new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8 })
+        );
+        lidarBase.rotation.x = Math.PI / 2;
+        lidarBase.position.set(0.0, 0.0, 0.13);
+        robot.add(lidarBase);
+
+        const lidarPuck = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.03, 0.03, 0.025, 16),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.9 })
+        );
+        lidarPuck.rotation.x = Math.PI / 2;
+        lidarPuck.position.set(0.0, 0.0, 0.155);
+        // Diode optik biru pada piringan LiDAR
+        const lidarDiode = new THREE.Mesh(
+            new THREE.BoxGeometry(0.01, 0.02, 0.02),
+            new THREE.MeshStandardMaterial({ color: 0x00f0ff, emissive: 0x00f0ff, emissiveIntensity: 2.0 })
+        );
+        lidarDiode.position.set(0.025, 0, 0);
+        lidarPuck.add(lidarDiode);
+        robot.add(lidarPuck);
+
+        // C. Roda All-Terrain Bergaya Velg Cyber
+        function createWheel() {
+            const group = new THREE.Group();
+            // Ban Karet Hitam
+            const tire = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.052, 0.052, 0.04, 24),
+                new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 })
+            );
+            group.add(tire);
+            // Velg Emas / Cyan Metalik
+            const rim = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.035, 0.035, 0.042, 16),
+                new THREE.MeshStandardMaterial({ color: 0x00f0ff, metalness: 0.8, roughness: 0.2 })
+            );
+            group.add(rim);
+            // Hub cap tengah
+            const hub = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.015, 0.015, 0.045, 12),
+                new THREE.MeshStandardMaterial({ color: 0xffb800, metalness: 0.9 })
+            );
+            group.add(hub);
+            return group;
+        }
+
+        const wheelLeft = createWheel();
+        wheelLeft.rotation.z = Math.PI / 2;
+        wheelLeft.position.set(0, 0.13, 0.052);
+        robot.add(wheelLeft);
+
+        const wheelRight = createWheel();
+        wheelRight.rotation.z = Math.PI / 2;
+        wheelRight.position.set(0, -0.13, 0.052);
+        robot.add(wheelRight);
+
+        // Omni Caster Depan & Belakang
+        const casterGeom = new THREE.SphereGeometry(0.025, 12, 12);
+        const casterMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.9, roughness: 0.1 });
+        const casterFront = new THREE.Mesh(casterGeom, casterMat);
+        casterFront.position.set(0.13, 0, 0.025);
+        robot.add(casterFront);
+
+        const casterRear = new THREE.Mesh(casterGeom, casterMat);
+        casterRear.position.set(-0.13, 0, 0.025);
+        robot.add(casterRear);
+
+        // D. Lengan Robot Artikulasi 2-DOF dengan Capit (Gripper Claw)
+        const armShoulderGroup = new THREE.Group();
+        armShoulderGroup.position.set(0.08, 0, 0.11);
+        robot.add(armShoulderGroup);
+
+        // Titik Tumpu Bahu (Shoulder Turntable)
+        const shoulderBase = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.035, 0.04, 0.03, 16),
+            new THREE.MeshStandardMaterial({ color: 0xffb800, metalness: 0.5, roughness: 0.3 })
+        );
+        shoulderBase.rotation.x = Math.PI / 2;
+        armShoulderGroup.add(shoulderBase);
+
+        // Segmen Bicep Lengan 1
+        const bicepMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.032, 0.032, 0.16),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.4 })
+        );
+        bicepMesh.position.set(0, 0, 0.08);
+        bicepMesh.castShadow = true;
+        // Hidrolik dekorasi
+        const piston = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8),
+            new THREE.MeshStandardMaterial({ color: 0x00f0ff, metalness: 0.9 })
+        );
+        piston.position.set(0.02, 0, 0.08);
+        bicepMesh.add(piston);
+        armShoulderGroup.add(bicepMesh);
+
+        // Sendi Siku (Elbow Joint)
+        const armElbowGroup = new THREE.Group();
+        armElbowGroup.position.set(0, 0, 0.16);
+        armShoulderGroup.add(armElbowGroup);
+
+        const elbowPivot = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.025, 0.025, 0.036, 12),
+            new THREE.MeshStandardMaterial({ color: 0xffb800, metalness: 0.7 })
+        );
+        elbowPivot.rotation.z = Math.PI / 2;
+        armElbowGroup.add(elbowPivot);
+
+        // Segmen Forearm Lengan 2
+        const forearmMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.024, 0.024, 0.12),
+            new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6 })
+        );
+        forearmMesh.position.set(0, 0, 0.06);
+        forearmMesh.castShadow = true;
+        armElbowGroup.add(forearmMesh);
+
+        // Ujung Capit Robotik (Industrial Dual-Finger Claw)
+        const gripperBase = new THREE.Mesh(
+            new THREE.BoxGeometry(0.03, 0.05, 0.015),
+            new THREE.MeshStandardMaterial({ color: 0xff3b30, metalness: 0.5 })
+        );
+        gripperBase.position.set(0, 0, 0.12);
+        armElbowGroup.add(gripperBase);
+
+        // Jari Capit Kiri & Kanan
+        const fingerLeft = new THREE.Mesh(
+            new THREE.BoxGeometry(0.01, 0.008, 0.035),
+            new THREE.MeshStandardMaterial({ color: 0x00f0ff, metalness: 0.8 })
+        );
+        fingerLeft.position.set(0, 0.02, 0.14);
+        armElbowGroup.add(fingerLeft);
+
+        const fingerRight = new THREE.Mesh(
+            new THREE.BoxGeometry(0.01, 0.008, 0.035),
+            new THREE.MeshStandardMaterial({ color: 0x00f0ff, metalness: 0.8 })
+        );
+        fingerRight.position.set(0, -0.02, 0.14);
+        armElbowGroup.add(fingerRight);
+
+        // Titik Laser Targeting Guide
+        const laserGuide = new THREE.Mesh(
+            new THREE.SphereGeometry(0.006, 8, 8),
+            new THREE.MeshStandardMaterial({ color: 0xff0055, emissive: 0xff0055, emissiveIntensity: 2.0 })
+        );
+        laserGuide.position.set(0, 0, 0.14);
+        armElbowGroup.add(laserGuide);
+
+        // Garis Visual Sinar Sensor LiDAR (Raycast Beams)
+        const beamMatSafe = new THREE.LineBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.65 });
+        const beamMatWarn = new THREE.LineBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.95, linewidth: 2 });
+
+        function createLaserBeam() {
+            const geom = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(0, 0, 0),
+                new THREE.Vector3(1, 0, 0)
+            ]);
+            return new THREE.Line(geom, beamMatSafe);
+        }
+
+        const beamFront = createLaserBeam();
+        const beamLeft  = createLaserBeam();
+        const beamRight = createLaserBeam();
+        scene.add(beamFront);
+        scene.add(beamLeft);
+        scene.add(beamRight);
+
+        // ----------------------------------------------------------- Waypoint Marker & Raycaster Click-to-Goal
+        const waypointGroup = new THREE.Group();
+        const waypointPin = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.015, 0.06, 0.35, 16),
+            new THREE.MeshStandardMaterial({ color: 0x00ff88, emissive: 0x00ff88, emissiveIntensity: 1.2 })
+        );
+        waypointPin.rotation.x = Math.PI / 2;
+        waypointPin.position.z = 0.18;
+        const waypointRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.12, 0.22, 32),
+            new THREE.MeshBasicMaterial({ color: 0x00ff88, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+        );
+        waypointGroup.add(waypointPin);
+        waypointGroup.add(waypointRing);
+        waypointGroup.visible = false;
+        scene.add(waypointGroup);
+
+        const groundPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        let isMouseDown = false;
+        let mouseDownPos = { x: 0, y: 0 };
+
+        renderer.domElement.addEventListener('mousedown', (e) => {
+            isMouseDown = true;
+            mouseDownPos = { x: e.clientX, y: e.clientY };
+        });
+
+        renderer.domElement.addEventListener('mouseup', (e) => {
+            const dx = Math.abs(e.clientX - mouseDownPos.x);
+            const dy = Math.abs(e.clientY - mouseDownPos.y);
+            isMouseDown = false;
+
+            // Jika mouse digeser kurang dari 6px -> Anggap sebagai klik murni (Click-to-Goal)
+            if (dx < 6 && dy < 6) {
+                mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+                raycaster.setFromCamera(mouse, camera);
+
+                const hitPoint = new THREE.Vector3();
+                if (raycaster.ray.intersectPlane(groundPlane, hitPoint)) {
+                    if (Math.abs(hitPoint.x) <= arenaBound && Math.abs(hitPoint.y) <= arenaBound) {
+                        waypointGroup.position.set(hitPoint.x, hitPoint.y, 0.02);
+                        waypointGroup.visible = true;
+
+                        const valWp = document.getElementById("val-waypoint");
+                        if (valWp) valWp.innerText = `(${hitPoint.x.toFixed(2)}, ${hitPoint.y.toFixed(2)}) m`;
+
+                        if (wsConnected && ws && ws.readyState === WebSocket.OPEN) {
+                            ws.send(JSON.stringify({
+                                type: "goal_waypoint",
+                                x: hitPoint.x,
+                                y: hitPoint.y
+                            }));
+                        }
+                    }
+                }
+            }
+        });
+
+        // ----------------------------------------------------------- Mode Sudut Pandang Kamera
+        let cameraMode = 'orbit';
+
+        window.setCameraMode = function(mode) {
+            cameraMode = mode;
+            document.querySelectorAll('.cam-btn').forEach(b => b.classList.remove('active'));
+            const b = document.getElementById(`btn-cam-${mode}`);
+            if (b) b.classList.add('active');
+
+            if (mode === 'top') {
+                controls.enabled = false;
+                camera.position.set(0, 0, 11.0);
+                camera.up.set(0, 1, 0);
+                camera.lookAt(0, 0, 0);
+            } else if (mode === 'orbit') {
+                controls.enabled = true;
+                camera.up.set(0, 0, 1);
+                controls.target.set(0, 0, 0);
+                camera.position.set(0, -5.5, 4.8);
+            } else if (mode === 'fpv') {
+                controls.enabled = false;
+                camera.up.set(0, 0, 1);
+            }
+        };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === '1') setCameraMode('orbit');
+            if (e.key === '2') setCameraMode('top');
+            if (e.key === '3') setCameraMode('fpv');
+        });
+
+        // ----------------------------------------------------------- 4. Inisialisasi WebAssembly (Zig)
+        let wasm = null;
+        let stateView = null;
+        let wasmLoaded = false;
+
+        async function initWasm() {
+            try {
+                const response = await fetch("physics.wasm");
+                if (!response.ok) throw new Error("Gagal mengambil physics.wasm");
+                const wasmModule = await WebAssembly.instantiateStreaming(response);
+                wasm = wasmModule.instance.exports;
+
+                const ptr = wasm.getStatePtr();
+                // State struct berisi 17 field f32 (68 bytes)
+                stateView = new Float32Array(wasm.memory.buffer, ptr, 17);
+                wasmLoaded = true;
+
+                const badge = document.getElementById("badge-wasm");
+                badge.className = "badge badge-active";
+                badge.innerText = "ZIG WASM NATIVE (60 FPS)";
+                console.log("✓ Core Engine Fisika Zig WASM berhasil dimuat!");
+            } catch (err) {
+                console.warn("WASM belum tersedia, beralih ke simulasi fallback JS:", err);
+                const badge = document.getElementById("badge-wasm");
+                badge.className = "badge badge-warn";
+                badge.innerText = "JS FALLBACK EMULATOR";
+                setupFallbackJS();
+            }
+        }
+
+        // Fallback jika belum compile WASM
+        let fallbackState = { x: 0, y: 0, theta: 0, vl: 0, vr: 0, v: 0, w: 0, df: 5, dl: 5, dr: 5, sh: 0, el: 0, ee_x: 0, ee_z: 0.28 };
+        function setupFallbackJS() {
+            wasm = {
+                setWheelSpeeds: (l, r) => { fallbackState.vl = l; fallbackState.vr = r; },
+                setDrive: (v, w) => { fallbackState.vl = (v - w * 0.11) / 0.05; fallbackState.vr = (v + w * 0.11) / 0.05; },
+                setArmJoints: (s, e) => { fallbackState.sh = s; fallbackState.el = e; },
+                resetRobot: (x, y, t) => { fallbackState.x = x; fallbackState.y = y; fallbackState.theta = t; },
+                step: (dt) => {
+                    const r = 0.05, L = 0.22;
+                    fallbackState.v = r * (fallbackState.vr + fallbackState.vl) * 0.5;
+                    fallbackState.w = r * (fallbackState.vr - fallbackState.vl) / L;
+                    fallbackState.theta += fallbackState.w * dt;
+                    fallbackState.x += fallbackState.v * Math.cos(fallbackState.theta) * dt;
+                    fallbackState.y += fallbackState.v * Math.sin(fallbackState.theta) * dt;
+
+                    // Hitung sensor jarak kasar
+                    fallbackState.df = Math.max(0.2, 5.0 - Math.hypot(fallbackState.x - 1.6, fallbackState.y));
+                    fallbackState.dl = Math.max(0.2, 5.0 - Math.hypot(fallbackState.x + 1.4, fallbackState.y - 1.3));
+                    fallbackState.dr = Math.max(0.2, 5.0 - Math.hypot(fallbackState.x, fallbackState.y + 2.0));
+                }
+            };
+        }
+
+        // ----------------------------------------------------------- 5. WebSocket Jembatan Python
+        let ws = null;
+        let wsConnected = false;
+
+        let lastPythonCmdTime = 0;
+
+        function updateModeBadge(text, className) {
+            const b = document.getElementById("badge-mode");
+            if (b) {
+                b.innerText = text;
+                if (className) b.className = "badge " + className;
+            }
+        }
+
+        function connectWebSocket() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const wsPort = urlParams.get('ws') || "8765";
+            const wsHost = window.location.hostname || "localhost";
+            ws = new WebSocket(`ws://${wsHost}:${wsPort}`);
+
+            ws.onopen = () => {
+                wsConnected = true;
+                const badge = document.getElementById("badge-ws");
+                badge.className = "badge badge-active";
+                badge.innerText = "TERHUBUNG KE BROKER (WS)";
+                ws.send(JSON.stringify({ role: "simulator" }));
+            };
+
+            ws.onclose = () => {
+                wsConnected = false;
+                const badge = document.getElementById("badge-ws");
+                badge.className = "badge badge-warn";
+                badge.innerText = "MENUNGGU BROKER...";
+                setTimeout(connectWebSocket, 1500);
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const cmd = JSON.parse(event.data);
+                    if (cmd.type === "cmd_drive") {
+                        lastPythonCmdTime = performance.now();
+                        if (wasm) wasm.setDrive(cmd.linear, cmd.angular);
+                        updateModeBadge("PYTHON OTONOM", "badge-active");
+                    } else if (cmd.type === "cmd_wheels") {
+                        lastPythonCmdTime = performance.now();
+                        if (wasm) wasm.setWheelSpeeds(cmd.left, cmd.right);
+                        updateModeBadge("PYTHON OTONOM", "badge-active");
+                    } else if (cmd.type === "cmd_arm") {
+                        lastPythonCmdTime = performance.now();
+                        if (wasm) wasm.setArmJoints(cmd.shoulder, cmd.elbow);
+                    } else if (cmd.type === "cmd_reset") {
+                        if (wasm) wasm.resetRobot(cmd.x || 0, cmd.y || 0, cmd.theta || 0);
+                    }
+                } catch (e) {
+                    console.error("Gagal mem-parsing perintah WebSocket:", e);
+                }
+            };
+        }
+
+        // ----------------------------------------------------------- 6. Kontrol Keyboard Manual
+        const keys = {};
+        window.addEventListener("keydown", (e) => {
+            const k = e.key.toLowerCase();
+            keys[k] = true;
+            if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) {
+                e.preventDefault(); // Cegah halaman scroll
+            }
+            if (k === "r") {
+                if (wasm) wasm.resetRobot(0, 0, 0);
+                manualShoulder = 0.0;
+                manualElbow = 0.0;
+            }
+        });
+        window.addEventListener("keyup", (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        let manualShoulder = 0.0;
+        let manualElbow = 0.0;
+
+        function handleManualInputs(dt) {
+            // Cek apakah ada tombol gerak yang ditekan
+            const moving = keys["w"] || keys["arrowup"] ||
+                           keys["s"] || keys["arrowdown"] ||
+                           keys["a"] || keys["arrowleft"] ||
+                           keys["d"] || keys["arrowright"];
+
+            const movingArm = keys["i"] || keys["k"] || keys["j"] || keys["l"];
+
+            // Apakah Python sedang aktif mengontrol dalam 400ms terakhir?
+            const pythonIsControlling = (performance.now() - lastPythonCmdTime < 400);
+
+            if (moving || movingArm) {
+                // Pengguna menekan tombol: Langsung berikan kendali manual ke pengguna!
+                let lin = 0.0, ang = 0.0;
+                if (keys["w"] || keys["arrowup"]) lin += 1.0;
+                if (keys["s"] || keys["arrowdown"]) lin -= 1.0;
+                if (keys["a"] || keys["arrowleft"]) ang += 2.5;
+                if (keys["d"] || keys["arrowright"]) ang -= 2.5;
+
+                if (keys["i"]) manualShoulder = Math.min(1.57, manualShoulder + 1.5 * dt);
+                if (keys["k"]) manualShoulder = Math.max(-1.57, manualShoulder - 1.5 * dt);
+                if (keys["j"]) manualElbow = Math.min(2.2, manualElbow + 1.8 * dt);
+                if (keys["l"]) manualElbow = Math.max(-2.2, manualElbow - 1.8 * dt);
+
+                if (wasm) {
+                    wasm.setDrive(lin, ang);
+                    wasm.setArmJoints(manualShoulder, manualElbow);
+                }
+                updateModeBadge("KEYBOARD MANUAL", "badge-active");
+            } else if (!pythonIsControlling) {
+                // Tidak ada tombol ditekan dan Python tidak aktif -> Hentikan motor roda
+                if (wasm) {
+                    wasm.setDrive(0.0, 0.0);
+                }
+                updateModeBadge("KEYBOARD STANDBY", "badge-active");
+            }
+        }
+
+        // ----------------------------------------------------------- 7. Main Render Loop (60 FPS)
+        let lastTime = performance.now();
+        let telemetryCounter = 0;
+
+        function updateLaserBeam(beam, startX, startY, angle, dist) {
+            const hitX = startX + Math.cos(angle) * dist;
+            const hitY = startY + Math.sin(angle) * dist;
+            const positions = new Float32Array([
+                startX, startY, 0.08,
+                hitX, hitY, 0.08
+            ]);
+            beam.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            beam.geometry.attributes.position.needsUpdate = true;
+            beam.material = (dist < 0.8) ? beamMatWarn : beamMatSafe;
+        }
+
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, (now - lastTime) / 1000.0);
+            lastTime = now;
+
+            handleManualInputs(dt);
+
+            if (wasm) {
+                wasm.step(dt);
+            }
+
+            // Ambil data posisi dari WASM atau Fallback
+            let rx = 0, ry = 0, rtheta = 0, v_lin = 0, distF = 5, distL = 5, distR = 5, armSh = 0, armEl = 0, eeX = 0, eeZ = 0.28;
+
+            if (wasmLoaded && stateView) {
+                rx = stateView[0];
+                ry = stateView[1];
+                rtheta = stateView[2];
+                v_lin = stateView[3];
+                distF = stateView[7];
+                distL = stateView[8];
+                distR = stateView[9];
+                armSh = stateView[11];
+                armEl = stateView[12];
+                eeX   = stateView[15];
+                eeZ   = stateView[16];
+            } else {
+                rx = fallbackState.x; ry = fallbackState.y; rtheta = fallbackState.theta;
+                v_lin = fallbackState.v; distF = fallbackState.df; distL = fallbackState.dl; distR = fallbackState.dr;
+                armSh = fallbackState.sh; armEl = fallbackState.el;
+            }
+
+            // Sinkronkan Posisi 3D Robot
+            robot.position.set(rx, ry, 0);
+            robot.rotation.z = rtheta;
+
+            // Animasikan putaran scanner LiDAR 360 derajat
+            if (lidarPuck) lidarPuck.rotation.y += 12.0 * dt;
+
+            // Animasikan artikulasi lengan
+            armShoulderGroup.rotation.y = armSh;
+            armElbowGroup.rotation.y = armEl;
+
+            // Animasikan putaran roda saat bergerak
+            wheelLeft.rotation.x += v_lin * 8.0 * dt;
+            wheelRight.rotation.x += v_lin * 8.0 * dt;
+
+            // Update Sinar Laser Sensor
+            updateLaserBeam(beamFront, rx, ry, rtheta, distF);
+            updateLaserBeam(beamLeft,  rx, ry, rtheta + 0.7854, distL);
+            updateLaserBeam(beamRight, rx, ry, rtheta - 0.7854, distR);
+
+            // Update HUD
+            document.getElementById("val-pos").innerText = `${rx.toFixed(2)} m, ${ry.toFixed(2)} m`;
+            const deg = (rtheta * 180 / Math.PI).toFixed(1);
+            document.getElementById("val-yaw").innerText = `${deg}° (${rtheta.toFixed(2)} rad)`;
+            document.getElementById("val-vel").innerText = `${v_lin.toFixed(2)} m/s`;
+            document.getElementById("val-arm").innerText = `${(armSh*180/Math.PI).toFixed(0)}° / ${(armEl*180/Math.PI).toFixed(0)}°`;
+            document.getElementById("val-ee").innerText = `${eeX.toFixed(2)} m, ${eeZ.toFixed(2)} m`;
+
+            document.getElementById("dist-front-val").innerText = `${distF.toFixed(2)} m`;
+            document.getElementById("dist-left-val").innerText  = `${distL.toFixed(2)} m`;
+            document.getElementById("dist-right-val").innerText = `${distR.toFixed(2)} m`;
+
+            const maxBarRange = 5.0;
+            document.getElementById("bar-front").style.width = `${Math.min(100, (distF / maxBarRange) * 100)}%`;
+            document.getElementById("bar-left").style.width  = `${Math.min(100, (distL / maxBarRange) * 100)}%`;
+            document.getElementById("bar-right").style.width = `${Math.min(100, (distR / maxBarRange) * 100)}%`;
+
+            // Kirim stream telemetri sensor kembali ke Python (30x per detik)
+            telemetryCounter++;
+            if (wsConnected && ws.readyState === WebSocket.OPEN && telemetryCounter % 2 === 0) {
+                ws.send(JSON.stringify({
+                    x: rx,
+                    y: ry,
+                    theta: rtheta,
+                    v_linear: v_lin,
+                    dist_front: distF,
+                    dist_left: distL,
+                    dist_right: distR,
+                    arm_shoulder: armSh,
+                    arm_elbow: armEl,
+                    end_effector_x: eeX,
+                    end_effector_z: eeZ
+                }));
+            }
+
+            // Animasi denyut cincin target waypoint
+            if (waypointGroup.visible) {
+                const pulse = 1.0 + 0.18 * Math.sin(now * 0.007);
+                waypointRing.scale.set(pulse, pulse, 1.0);
+            }
+
+            // Update Kamera berdasarkan Mode yang Aktif
+            if (cameraMode === 'fpv') {
+                const camBack = 1.6;
+                const camHeight = 0.75;
+                const cx = rx - Math.cos(rtheta) * camBack;
+                const cy = ry - Math.sin(rtheta) * camBack;
+                camera.position.set(cx, cy, camHeight);
+                camera.lookAt(rx + Math.cos(rtheta) * 2.5, ry + Math.sin(rtheta) * 2.5, 0.25);
+            } else if (cameraMode === 'orbit') {
+                controls.update();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener("resize", () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Jalankan
+        initWasm();
+        connectWebSocket();
+        animate(performance.now());
+    </script>
+</body>
+</html>

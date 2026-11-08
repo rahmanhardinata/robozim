@@ -1,0 +1,149 @@
+<?xml version="1.0"?>
+<robot name="robozim_bot">
+
+  <!-- CHASSIS UTAMA ROBOT -->
+  <link name="base_link">
+    <visual>
+      <geometry>
+        <box size="0.32 0.22 0.08"/>
+      </geometry>
+      <material name="chassis_mat">
+        <color rgba="0.08 0.52 0.95 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="0.32 0.22 0.08"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- RODA KIRI -->
+  <link name="wheel_left">
+    <visual>
+      <geometry>
+        <cylinder length="0.035" radius="0.05"/>
+      </geometry>
+      <material name="tire_mat">
+        <color rgba="0.12 0.12 0.14 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="joint_wheel_left" type="continuous">
+    <parent link="base_link"/>
+    <child link="wheel_left"/>
+    <origin xyz="0.0 0.12 -0.015" rpy="1.5708 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <!-- RODA KANAN -->
+  <link name="wheel_right">
+    <visual>
+      <geometry>
+        <cylinder length="0.035" radius="0.05"/>
+      </geometry>
+      <material name="tire_mat">
+        <color rgba="0.12 0.12 0.14 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="joint_wheel_right" type="continuous">
+    <parent link="base_link"/>
+    <child link="wheel_right"/>
+    <origin xyz="0.0 -0.12 -0.015" rpy="1.5708 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <!-- RODA KASTOR DEPAN (STABILITAS) -->
+  <link name="caster_front">
+    <visual>
+      <geometry>
+        <sphere radius="0.025"/>
+      </geometry>
+      <material name="caster_mat">
+        <color rgba="0.8 0.8 0.8 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="joint_caster_front" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster_front"/>
+    <origin xyz="0.12 0.0 -0.04" rpy="0 0 0"/>
+  </joint>
+
+  <!-- RODA KASTOR BELAKANG -->
+  <link name="caster_rear">
+    <visual>
+      <geometry>
+        <sphere radius="0.025"/>
+      </geometry>
+      <material name="caster_mat">
+        <color rgba="0.8 0.8 0.8 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="joint_caster_rear" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster_rear"/>
+    <origin xyz="-0.12 0.0 -0.04" rpy="0 0 0"/>
+  </joint>
+
+  <!-- LIDAR SENSOR PUCK -->
+  <link name="lidar_link">
+    <visual>
+      <geometry>
+        <cylinder length="0.03" radius="0.035"/>
+      </geometry>
+      <material name="lidar_mat">
+        <color rgba="0.0 0.94 1.0 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="joint_lidar" type="continuous">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0.0 0.0 0.08" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <!-- LENGAN TINGKAT 1: BAHU (SHOULDER LINK) -->
+  <link name="arm_bicep">
+    <visual>
+      <origin xyz="0 0 0.08" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.035 0.035 0.16"/>
+      </geometry>
+      <material name="arm_mat">
+        <color rgba="1.0 0.65 0.0 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="joint_shoulder" type="revolute">
+    <parent link="base_link"/>
+    <child link="arm_bicep"/>
+    <origin xyz="0.08 0.0 0.04" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.57" upper="1.57" effort="5.0" velocity="2.0"/>
+  </joint>
+
+  <!-- LENGAN TINGKAT 2: SIKU & CAPIT (FOREARM & END-EFFECTOR) -->
+  <link name="arm_forearm">
+    <visual>
+      <origin xyz="0 0 0.06" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.025 0.025 0.12"/>
+      </geometry>
+      <material name="forearm_mat">
+        <color rgba="0.0 0.9 0.45 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="joint_elbow" type="revolute">
+    <parent link="arm_bicep"/>
+    <child link="arm_forearm"/>
+    <origin xyz="0 0 0.16" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.2" upper="2.2" effort="3.0" velocity="3.0"/>
+  </joint>
+
+</robot>
