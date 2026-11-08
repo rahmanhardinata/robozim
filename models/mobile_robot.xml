@@ -17,6 +17,11 @@
     <numeric name="wheel_radius" data="0.05"/>
     <numeric name="track_width" data="0.28"/>
     <numeric name="range_max" data="6"/>
+    <!-- Patrol route for the autopilot: x y pairs (metres). Waypoints are >= 0.4 m clear of obstacles.
+         Two legs run straight into the NE pillar / the red cargo box on purpose, so avoidance is exercised every lap.
+         Avoid routes through gaps narrower than ~0.8 m: the autopilot is reactive (no map) and will not thread them.
+         (The archived prototype used (-1.5,1.5) and (-1.5,-1.5), which are INSIDE the reactor and the blue crate.) -->
+    <numeric name="patrol" data="1.5 1.5  3.4 3.4  -3.4 3.4  -3.4 -3.4  3.4 -3.4  1.5 -1.5"/>
   </custom>
 
   <worldbody>

@@ -257,5 +257,39 @@ pub fn build(b: *std.Build) void {
     core_tests.root_module.linkLibrary(engine);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(core_tests).step);
-}
 
+    // --- autotest: autopilot driving the real robot in the arena (native) ---
+    const at_run = b.addRunArtifact(mjcompile);
+    at_run.addFileArg(b.path("models/mobile_robot.xml"));
+    const at_mjb = at_run.addOutputFileArg("mobile_robot.mjb");
+    const autotest = b.addExecutable(.{
+        .name = "autotest",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/auto_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+        }),
+    });
+    autotest.root_module.addAnonymousImport("mobile_robot.mjb", .{ .root_source_file = at_mjb });
+    autotest.root_module.linkLibrary(engine);
+    const autotest_step = b.step("autotest", "Build autotest (zig-out/bin/autotest)");
+    autotest_step.dependOn(&b.addInstallArtifact(autotest, .{}).step);
+
+    // --- autotrace: debug trace of the autopilot (not part of the product) ---
+    const atr_run = b.addRunArtifact(mjcompile);
+    atr_run.addFileArg(b.path("models/mobile_robot.xml"));
+    const atr_mjb = atr_run.addOutputFileArg("mobile_robot.mjb");
+    const autotrace = b.addExecutable(.{
+        .name = "autotrace",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/auto_trace.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+        }),
+    });
+    autotrace.root_module.addAnonymousImport("mobile_robot.mjb", .{ .root_source_file = atr_mjb });
+    autotrace.root_module.linkLibrary(engine);
+    b.step("autotrace", "Build the autopilot debug trace").dependOn(&b.addInstallArtifact(autotrace, .{}).step);
+}

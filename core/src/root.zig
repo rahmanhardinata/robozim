@@ -2,9 +2,12 @@
 pub const mj = @import("mj.zig");
 pub const Sim = @import("sim.zig").Sim;
 pub const Pose2D = @import("sim.zig").Pose2D;
+pub const Mode = @import("sim.zig").Mode;
+pub const autopilot = @import("autopilot.zig");
 pub const actuators = @import("actuators.zig");
 pub const sensors = @import("sensors.zig");
 
 test {
     _ = @import("actuators.zig");
+    _ = @import("autopilot.zig");
 }
