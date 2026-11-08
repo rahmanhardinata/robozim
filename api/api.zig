@@ -128,3 +128,9 @@ export fn simbot_site_xmat_ptr() ?[*]const f64 {
     return if (sim) |s| s.data.*.site_xmat else null;
 }
 
+/// Value of a `<custom><numeric name=...>` entry of the loaded model, or `fallback`.
+export fn simbot_numeric(name: [*:0]const u8, fallback: f64) f64 {
+    const s = sim orelse return fallback;
+    return core.mj.numeric(s.model, std.mem.span(name)) orelse fallback;
+}
+

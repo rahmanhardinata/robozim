@@ -15,8 +15,8 @@ Not started on purpose. When picked up:
 
 ## Next (active)
 1. (done) Browser viewer confirmed rendering correctly.
-2. Actuators + control in the API, then a real robot model (differential-drive base and/or
-   2-DOF arm, like the archived prototype in `_legacy/`).
+2. (done) Mobile robot: differential drive + 3 range sensors, keyboard teleop, sensor HUD/beams.
+   Still open: 2-DOF arm (deliberately left out of the first robot).
 3. Mesh / heightfield geoms in the viewer.
 
 ## Later

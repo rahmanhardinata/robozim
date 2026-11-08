@@ -38,6 +38,33 @@ export class Simbot {
     this.ngeom = this.x.simbot_ngeom();
   }
 
+  /** Call `fn(ptr)` with a NUL-terminated copy of `str` in wasm memory. */
+  _withCString(str, fn) {
+    const bytes = new TextEncoder().encode(str + '\u0000');
+    const ptr = this.x.simbot_alloc(bytes.length);
+    new Uint8Array(this.memory.buffer, ptr, bytes.length).set(bytes);
+    try { return fn(ptr); } finally { this.x.simbot_free(ptr, bytes.length); }
+  }
+
+  findSensor(name) { return this._withCString(name, (p) => this.x.simbot_find_sensor(p)); }
+  findSite(name) { return this._withCString(name, (p) => this.x.simbot_find_site(p)); }
+  numeric(name, fallback) { return this._withCString(name, (p) => this.x.simbot_numeric(p, fallback)); }
+
+  /** Differential drive: v (m/s forward), omega (rad/s, CCW). False if the model has no drive. */
+  drive(v, omega) { return this.x.simbot_drive(v, omega) === 0; }
+
+  /** @returns {{x:number,y:number,yaw:number}|null} pose of the body named "base" */
+  pose2d() {
+    this._pose ??= this.x.simbot_alloc(24);
+    if (this.x.simbot_pose2d(this._pose) !== 0) return null;
+    const a = new Float64Array(this.memory.buffer, this._pose, 3);
+    return { x: a[0], y: a[1], yaw: a[2] };
+  }
+
+  sensorData() { return new Float64Array(this.memory.buffer, this.x.simbot_sensordata_ptr(), this.x.simbot_nsensordata()); }
+  siteXpos() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xpos_ptr(), this.x.simbot_nsite() * 3); }
+  siteXmat() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xmat_ptr(), this.x.simbot_nsite() * 9); }
+
   step(n = 1) { this.x.simbot_step(n); }
   reset() { this.x.simbot_reset(); }
   get time() { return this.x.simbot_time(); }

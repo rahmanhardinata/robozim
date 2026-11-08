@@ -30,6 +30,49 @@ export class Scene {
     this.resize();
   }
 
+  setView(position, target) {
+    this.camera.position.set(...position);
+    this.controls.target.set(...target);
+    this.controls.update();
+  }
+
+  /** One ray (line + hit dot) per range sensor. Replaces any previous set. */
+  buildBeams(n) {
+    for (const b of this.beams ?? []) {
+      b.line.geometry.dispose(); b.line.material.dispose();
+      b.dot.geometry.dispose(); b.dot.material.dispose();
+      this.scene.remove(b.line, b.dot);
+    }
+    this.beams = [];
+    for (let i = 0; i < n; i++) {
+      const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+      const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x44ff88 }));
+      line.frustumCulled = false;
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), new THREE.MeshBasicMaterial({ color: 0x44ff88 }));
+      this.scene.add(line, dot);
+      this.beams.push({ line, dot });
+    }
+  }
+
+  /** beams: [{origin:[x,y,z], dir:[x,y,z], dist, max}] -- green far, red near, dim when nothing is hit. */
+  updateBeams(beams) {
+    const col = new THREE.Color();
+    beams.forEach((b, i) => {
+      const { line, dot } = this.beams[i];
+      const o = b.origin, d = b.dir, L = b.dist;
+      const pos = line.geometry.attributes.position;
+      pos.setXYZ(0, o[0], o[1], o[2]);
+      pos.setXYZ(1, o[0] + d[0] * L, o[1] + d[1] * L, o[2] + d[2] * L);
+      pos.needsUpdate = true;
+      const hit = L < b.max - 1e-3;
+      col.setHSL(0.33 * Math.min(L / b.max, 1), 0.9, hit ? 0.55 : 0.3);   // 0 = red (near) .. 0.33 = green (far)
+      line.material.color.copy(col);
+      dot.material.color.copy(col);
+      dot.visible = hit;
+      dot.position.set(o[0] + d[0] * L, o[1] + d[1] * L, o[2] + d[2] * L);
+    });
+  }
+
   resize() {
     const c = this.renderer.domElement;
     const w = c.clientWidth || innerWidth, h = c.clientHeight || innerHeight;
