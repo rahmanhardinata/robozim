@@ -1,0 +1,7 @@
+.{
+    .name = .simbot,
+    .version = "0.0.0",
+    .minimum_zig_version = "0.17.0",
+    .paths = .{ "build.zig", "build.zig.zon", "core", "api", "tools", "models", "web", "python", "firmware", "docs" },
+    .fingerprint = 0x9f44392dbc45d53f,
+}
