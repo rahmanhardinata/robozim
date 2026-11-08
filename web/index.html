@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>simbot</title>
+<script type="importmap">
+{ "imports": {
+    "three": "./public/vendor/three.module.js",
+    "three/addons/": "./public/vendor/"
+} }
+</script>
+<style>
+  :root { color-scheme: dark; --bg:#10131a; --panel:#181d27; --fg:#e6e9ef; --dim:#8b93a3; --acc:#4cc2ff; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+  #view { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #bar { position:fixed; top:12px; left:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+         background:color-mix(in srgb, var(--panel) 92%, transparent); padding:8px 12px; border-radius:10px;
+         border:1px solid #2a3140; max-width:calc(100% - 48px); }
+  select, button { background:#222a38; color:var(--fg); border:1px solid #333c4e; border-radius:6px; padding:5px 10px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--acc); }
+  label { color:var(--dim); display:flex; gap:6px; align-items:center; }
+  #time { font-variant-numeric:tabular-nums; min-width:8ch; }
+  #status { position:fixed; left:12px; bottom:12px; color:var(--dim); }
+  #status.err { color:#ff7a7a; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="bar">
+  <strong>simbot</strong>
+  <select id="model" aria-label="Model"></select>
+  <button id="play">Pause</button>
+  <button id="reset">Reset</button>
+  <label>Speed <input id="speed" type="range" min="0.1" max="3" step="0.1" value="1"><span id="speedv">1×</span></label>
+  <span id="time">t = 0.00 s</span>
+</div>
+<div id="status"></div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

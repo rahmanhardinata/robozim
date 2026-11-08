@@ -99,33 +99,51 @@ fn addCompilerSources(b: *std.Build, mod: *std.Build.Module) void {
     mod.addCSourceFiles(.{ .root = b.path("third_party/tinyxml2"), .files = &.{"tinyxml2.cpp"}, .flags = &cc_flags });
 }
 
-pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
-    const is_wasi = target.result.os.tag == .wasi;
+/// Models compiled to MJB by `zig build mjb`.
+const models = [_][]const u8{ "falling_box", "playground" };
 
-    // --- Runtime engine static library (stubs for symbols that live in the C++ compiler) ---
-    const engine_mod = b.createModule(.{
+/// Runtime engine static library for `target` (stubs.zig supplies symbols that live in the C++ compiler).
+fn addEngine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+    const mod = b.createModule(.{
         .root_source_file = b.path("core/src/stubs.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .link_libcpp = true,
     });
-    addEngineSources(b, engine_mod, is_wasi);
-    const engine = b.addLibrary(.{ .name = "mujoco_engine", .root_module = engine_mod, .linkage = .static });
+    addEngineSources(b, mod, target.result.os.tag == .wasi);
+    return b.addLibrary(.{ .name = "mujoco_engine", .root_module = mod, .linkage = .static });
+}
 
-    const engine_step = b.step("engine", "Build only the MuJoCo engine static library");
-    engine_step.dependOn(&b.addInstallArtifact(engine, .{}).step);
-
-    // mujoco.h -> Zig module, via the build system's translate-c step.
+/// mujoco.h -> Zig module, via the build system's translate-c step.
+fn translateMujoco(b: *std.Build, header: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     const tc = b.addTranslateC(.{
-        .root_source_file = b.path("core/src/c.h"),
+        .root_source_file = b.path(header),
         .target = target,
         .optimize = optimize,
     });
     tc.addIncludePath(b.path("third_party/mujoco/include"));
     tc.defineCMacro("MJ_STATIC", "1");
+    return tc.createModule();
+}
+
+/// `core` module: knows MuJoCo, knows nothing about JS / Python / the C ABI.
+fn addCore(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("core/src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "mujoco_c", .module = translateMujoco(b, "core/src/c.h", target, optimize) }},
+    });
+}
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const engine = addEngine(b, target, optimize);
+    const engine_step = b.step("engine", "Build only the MuJoCo engine static library");
+    engine_step.dependOn(&b.addInstallArtifact(engine, .{}).step);
 
     // --- Link prototype ---
     const proto = b.addExecutable(.{
@@ -134,11 +152,10 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/proto.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "mujoco_c", .module = tc.createModule() }},
+            .imports = &.{.{ .name = "mujoco_c", .module = translateMujoco(b, "core/src/c.h", target, optimize) }},
         }),
     });
     proto.root_module.linkLibrary(engine);
-
     const proto_step = b.step("proto", "Build + run the MuJoCo link prototype");
     proto_step.dependOn(&b.addRunArtifact(proto).step);
 
@@ -153,27 +170,51 @@ pub fn build(b: *std.Build) void {
     });
     addEngineSources(b, mjc_mod, false);
     addCompilerSources(b, mjc_mod);
-    const mjc_tc = b.addTranslateC(.{
-        .root_source_file = b.path("tools/mjcompile/c.h"),
-        .target = host,
-        .optimize = optimize,
-    });
-    mjc_tc.addIncludePath(b.path("third_party/mujoco/include"));
-    mjc_tc.defineCMacro("MJ_STATIC", "1");
-    mjc_mod.addImport("c", mjc_tc.createModule());
+    mjc_mod.addImport("c", translateMujoco(b, "tools/mjcompile/c.h", host, optimize));
     const mjcompile = b.addExecutable(.{ .name = "mjcompile", .root_module = mjc_mod });
 
     const mjc_step = b.step("mjcompile", "Build the native XML->MJB compiler tool");
     mjc_step.dependOn(&b.addInstallArtifact(mjcompile, .{}).step);
 
-    // --- mjb: compile models/*.xml -> zig-out/models/*.mjb ---
+    // --- mjb: models/*.xml -> zig-out/models/*.mjb and web/public/models/*.mjb ---
     const mjb_step = b.step("mjb", "Compile models/*.xml to MJB");
-    for ([_][]const u8{"falling_box"}) |name| {
+    const web_models = b.addUpdateSourceFiles();
+    for (models) |name| {
         const run = b.addRunArtifact(mjcompile);
         run.addFileArg(b.path(b.fmt("models/{s}.xml", .{name})));
         const out = run.addOutputFileArg(b.fmt("{s}.mjb", .{name}));
         mjb_step.dependOn(&b.addInstallFileWithDir(out, .{ .custom = "models" }, b.fmt("{s}.mjb", .{name})).step);
+        web_models.addCopyFileToSource(out, b.fmt("web/public/models/{s}.mjb", .{name}));
     }
+    mjb_step.dependOn(&web_models.step);
+
+    // --- wasm: api + core + engine for wasm32-wasi -> web/public/simbot.wasm ---
+    // Always ReleaseFast: a debug wasm is huge and slow (D-006).
+    const wasm_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi });
+    const wasm_opt: std.builtin.OptimizeMode = .ReleaseFast;
+    const wasm_engine = addEngine(b, wasm_target, wasm_opt);
+    const wasm_api = b.createModule(.{
+        .root_source_file = b.path("api/api.zig"),
+        .target = wasm_target,
+        .optimize = wasm_opt,
+        .link_libc = true,
+        .strip = true, // drops ~4.5 MB of DWARF from the .wasm
+        .imports = &.{.{ .name = "core", .module = addCore(b, wasm_target, wasm_opt) }},
+    });
+    wasm_api.linkLibrary(wasm_engine);
+    const wasm = b.addExecutable(.{ .name = "simbot", .root_module = wasm_api });
+    wasm.wasi_exec_model = .reactor; // exports only; JS calls _initialize once
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+
+    const wasm_files = b.addUpdateSourceFiles();
+    wasm_files.addCopyFileToSource(wasm.getEmittedBin(), "web/public/simbot.wasm");
+    const wasm_step = b.step("wasm", "Build web/public/simbot.wasm");
+    wasm_step.dependOn(&wasm_files.step);
+
+    const web_step = b.step("web", "Build everything the web viewer needs (wasm + models)");
+    web_step.dependOn(wasm_step);
+    web_step.dependOn(mjb_step);
 
     // --- simtest: end-to-end physics check (embeds the compiled MJB) ---
     const st_run = b.addRunArtifact(mjcompile);
@@ -185,7 +226,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/sim_test.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "mujoco_c", .module = tc.createModule() }},
+            .imports = &.{.{ .name = "mujoco_c", .module = translateMujoco(b, "core/src/c.h", target, optimize) }},
         }),
     });
     simtest.root_module.addAnonymousImport("falling_box.mjb", .{ .root_source_file = st_mjb });

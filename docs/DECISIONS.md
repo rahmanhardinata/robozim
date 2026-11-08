@@ -62,3 +62,21 @@ Verified (`tools/sim_test.zig`, same source on both targets): a box dropped from
 z=1.0 m for 1000 steps (dt=0.002) rests at z=0.0999 (expected 0.1).
 - native:      `zig build simtest` -> OK
 - wasm32-wasi: `zig build simtest -Dtarget=wasm32-wasi` run under wasmtime -> identical output
+
+## D-006 — Web build: reactor wasm + JS WASI shim (2026-11-08)
+- `api/api.zig` is the C ABI. The wasm is a WASI *reactor* (`wasi_exec_model = .reactor`,
+  `rdynamic`, no entry); JS calls `_initialize` once, then the `simbot_*` exports.
+- Always built `ReleaseFast` + `strip` (1.2 MB; 5.8 MB with DWARF, debug build is worse).
+- `web/src/wasi.js` implements exactly the 13 WASI imports the module has (checked via
+  `Module.imports`). No filesystem; `fd_write` 1/2 go to the console.
+- Models are fetched as MJB and passed in via `simbot_alloc` + `simbot_load`.
+- Three.js r160 is vendored in `web/public/vendor` (single-file build, MIT) and wired with an
+  import map, so the viewer works offline and cannot drift.
+- `web/public/simbot.wasm` and `web/public/models/` are build outputs (gitignored).
+- Z-up everywhere (`Object3D.DEFAULT_UP = (0,0,1)`), same frame as MuJoCo: no conversion.
+- Not drawn yet: mesh and heightfield geoms.
+
+Verification done without a browser (none available in the dev environment): the real
+`wasi.js` + `simbot.js` ran against the real `simbot.wasm` inside V8 (mini-racer),
+stepping both models; resting heights matched geometry (box .100, sphere .120, capsule
+.070, cylinder .090). Rendering (Three.js/WebGL) is NOT covered by that test.

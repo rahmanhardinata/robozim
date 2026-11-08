@@ -3,3 +3,5 @@ zig-out/
 __pycache__/
 *.mjb
 
+web/public/simbot.wasm
+web/public/models/
