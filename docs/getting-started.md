@@ -40,6 +40,14 @@ It reaches the green exit tile in about 4-5 minutes of simulated time (use the S
 The maze is generated: `python tools/gen_maze.py --size 7 --seed 25` rewrites `models/maze.xml`
 (any `--size`, any `--seed`; dev tool, not part of `zig build`).
 
+## Virtual hardware
+The panel has two switches. **Realistic sensors**: the ultrasonic sensors behave like an HC-SR04 (a 15-degree cone,
+about 5 mm of noise, readings in whole centimetres, nothing closer than 2 cm). **Navigate by odometry**: the
+autopilot no longer reads the simulator's true position; it works it out from the wheel encoders, like a real
+robot. That estimate drifts, and the panel shows how far off it is. In the maze the solver compensates by
+re-aligning itself on the walls and counting cells. `zig build hwtest` measures the drift; `-Drealistic=true
+-Dodometry=true` runs `mazetest`/`autotest` in these modes.
+
 Native tests: `zig build robottest`, `zig build autotest`, `zig build mazetest` (then run
 `zig-out/bin/<name>`). `zig build mazetest -Dmaze=<path relative to the repo>` tests another maze.
 

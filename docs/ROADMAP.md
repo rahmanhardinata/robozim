@@ -21,6 +21,9 @@ Not started on purpose. When picked up:
    Open: a map-based planner (grid + A*) so the robot can leave U-shaped traps (see D-008).
    (done) Maze: 8-sensor ultrasonic ring + cell-by-cell left-hand solver (D-009), tested on 9 mazes.
    Open: a smarter solver (flood fill / mapping) that finds the SHORT way, not just any way.
+   (done) Virtual hardware layer (D-010): HC-SR04-like sensors, encoders, odometry, PWM motors; the maze solver
+   works by odometry + walls (7 of 9 mazes in the hardest mode).
+   Open: HIL protocol on top of this layer; a solver that survives wheel slip on the longest mazes.
 3. Mesh / heightfield geoms in the viewer.
 
 ## Later

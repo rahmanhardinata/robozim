@@ -43,7 +43,7 @@ async function loadModel(name) {
   acc = 0;
 
   // Is there a robot? (a sensor + site per entry, and a drive; pose is read from body "base")
-  const all = RING.map((s) => ({ ...s, adr: sim.findSensor(s.sensor), siteId: sim.findSite(s.site) }));
+  const all = RING.map((s, slot) => ({ ...s, slot, adr: sim.findSensor(s.sensor), siteId: sim.findSite(s.site) }));
   const found = all.filter((s) => s.adr >= 0 && s.siteId >= 0);                // whichever of the ring exist
   const ok = [...REQUIRED].every((n) => found.some((s) => s.sensor === n)) && sim.pose2d() !== null;
   robot = ok ? { sensors: found, max: sim.numeric('range_max', 6) } : null;
@@ -51,6 +51,9 @@ async function loadModel(name) {
   $('hud').hidden = !robot;
   if (robot) buildHud();
   mode = 'manual';                 // a freshly loaded model starts under keyboard control
+  $('hw-realistic').checked = false;      // a fresh model starts with ideal sensors and the true pose
+  $('hw-odom').checked = false;
+  if (robot) sim.setHardware(false, false);
   scene.setGoal(null);
   refreshModeUi();
 
@@ -105,9 +108,9 @@ function teleop() {
 }
 
 function updateRobotView() {
-  const data = sim.sensorData(), pos = sim.siteXpos(), mat = sim.siteXmat();
+  const us = sim.us(), pos = sim.siteXpos(), mat = sim.siteXmat();   // readings come from the virtual hardware
   const beams = robot.sensors.map((s) => {
-    const dist = data[s.adr] < 0 ? robot.max : data[s.adr];       // -1 would mean "no hit"
+    const dist = us[s.slot] < 0 ? robot.max : us[s.slot];          // -1 = no sensor in that slot
     const i = s.siteId;
     return {
       origin: [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]],
@@ -124,6 +127,12 @@ function updateRobotView() {
   });
   if (mode === 'auto') updateAutoView();
   const p = sim.pose2d();
+  const o = sim.odom();
+  if (o) {
+    const off = Math.hypot(o.x - p.x, o.y - p.y);
+    const dyaw = Math.abs(Math.atan2(Math.sin(o.yaw - p.yaw), Math.cos(o.yaw - p.yaw))) * 180 / Math.PI;
+    $('odomerr').textContent = `odometry is off by ${off.toFixed(2)} m, ${dyaw.toFixed(0)}°`;
+  }
   $('pose').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  yaw ${(p.yaw * 180 / Math.PI).toFixed(0)}°`;
 }
 
@@ -185,6 +194,9 @@ async function main() {
   $('reset').onclick = () => { sim.reset(); acc = 0; };
   $('speed').oninput = (e) => { speed = Number(e.target.value); $('speedv').textContent = `${speed}×`; };
 
+  const applyHardware = () => sim.setHardware($('hw-realistic').checked, $('hw-odom').checked);
+  $('hw-realistic').onchange = applyHardware;
+  $('hw-odom').onchange = applyHardware;
   $('mode-manual').onclick = () => setControlMode('manual');
   $('mode-auto').onclick = () => setControlMode('auto');
 

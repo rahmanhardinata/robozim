@@ -153,11 +153,33 @@ robottest, autotest and mazetest give the same numbers as before) and `realistic
   occasional hard slip (one 90-degree turn read +65 degrees off). `zig build hwtest`.
 - Realistic sensors + true pose: maze solved on 9/9 mazes (0 % wall contact), arena patrol 12/12 and all
   click goals (even the old "known limitation" one, thanks to the cone seeing around the pocket's mouth).
-- Realistic sensors + ODOMETRY pose: maze NOT solved (900 s). The cell-by-cell solver assumes a perfect pose:
-  it spins to exact multiples of 90 degrees and drives exactly one cell by pose distance, so a 7 % yaw error
-  per turn leaves it crooked after a few turns. Real micromouse robots fix this with wall alignment (yaw
-  re-synced from the side sensors in corridors) and stop at the front wall instead of by distance.
+- Realistic sensors + ODOMETRY pose: at first the maze was NOT solved (the solver assumed a perfect pose: it spins to
+  exact multiples of 90 degrees and drives one cell by pose distance, so 7 % yaw error per turn left it crooked).
+  Fixed with what real micromouse robots do, switched on only when navigating by odometry (`wall_align`, so the
+  ideal results stay bit-identical: 261.8 s / 32 turns):
+    1. yaw re-synced from the walls: side pair (front-left, rear-left + the 90-degree sensor) must be COLLINEAR
+       (3 cm), else it hit a door jamb; a wall straight ahead (dead end) is used when the sides give nothing;
+    2. the exit is recognised by CELLS COUNTED (exact headings x exact one-cell drives), not by the drifting pose;
+    3. stop when the front reading is <= 0.8 m and says so, otherwise by distance (path length, frame-independent).
+  Result (truth-checked, 0 % wall contact): odometry + ideal sensors 250.8 s, odometry + realistic 250.5 s on the
+  7x7 maze; on 9 mazes in the hardest mode (odometry + realistic) 7 of 9 solved (all 5x5, 4 of 5 7x7, 1 of 2 9x9).
+  The 2 failures (7x7 seed 42, 9x9 seed 8) are the longest ones: more turns = more wheel-slip events nothing corrects.
+- Things that cost time, so nobody repeats them:
+  * A tilt tolerance on the wall angle (20 degrees) made the robot unable to recover from a 31-degree slip: it
+    never corrected again and drifted to 90 degrees. The collinearity check already rejects spurious pairs.
+  * With a cone sensor the diagonal echo comes from the ray nearest the wall's normal, so the geometry must use
+    45 + 15 = 60 degrees for side walls and 45 - 15 = 30 degrees for a wall ahead; with plain 45 degrees the
+    collinearity check (correctly) rejects everything and the yaw is never re-synced.
+  * "Wall ahead" is not decidable from a distance threshold at the start of a drive: the cone's edge ray hits the
+    side walls 1.2-1.8 m ahead and looks like an end wall. Stop only on a CLOSE front reading (<= 0.8 m).
+  * `mazetest` must judge the TRUE position: with odometry the robot reported "solved" 6 m from the exit.
 - Pitfalls hit while building it: Zig only type-checks functions that are called, so the unit tests passed while
   `mj_multiRay` still had a wrong argument type (needs `true`, not `1`); odometry test first drove the robot into
   the red box (wheels spin, odometry reports 3 m); `place()` must re-anchor encoders and odometry after a teleport.
+Browser check of the hardware layer (V8 + the real simbot.js): ideal vs realistic readings differ and the realistic ones
+are whole centimetres; odometry + realistic solves the maze with the TRUE position 0.23 m from the exit while the raw
+odometry position is 9.6 m off (its frame rotates with the unbounded yaw drift; the solver only needs the heading from
+the walls and cell counts). Native vs wasm with the same call sequence: 32 turns both, 250.5 s vs 251.2 s. NOT
+bit-identical (the ideal profile still is): the noise generator and cone rays use sin/cos/log, whose last digits differ
+between the wasm and native math libraries, and contact physics amplifies that. Same behaviour, not the same trace.
 

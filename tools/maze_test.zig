@@ -61,6 +61,15 @@ pub fn main() !void {
         }
     }
     const p = sim.pose2d().?;
+    // The robot's own "solved" flag is not evidence: with an estimated pose it can simply be wrong.
+    // Judge by the TRUE position (the simulator knows it; the robot does not).
+    if (sim.solvedAt() != null) {
+        const off = std.math.hypot(p.x - t.x, p.y - t.y);
+        if (off > 0.8) {
+            std.debug.print("FALSE SOLVE: the robot believes it reached the exit but is really at ({d:.2},{d:.2}), {d:.2} m away from it\n", .{ p.x, p.y, off });
+            return error.FalseSolve;
+        }
+    }
     if (sim.solvedAt()) |s| {
         std.debug.print("SOLVED at t={d:.1}s: {d} turns, {d} of {d} control ticks touching a wall ({d:.1}%), final ({d:.2},{d:.2})\n", .{ s - t0, sim.autoTurns(), wall_ticks, ticks, 100.0 * @as(f64, @floatFromInt(wall_ticks)) / @as(f64, @floatFromInt(ticks)), p.x, p.y });
         if (wall_ticks * 20 > ticks) return error.TooMuchWallContact; // > 5 % of the time scraping a wall

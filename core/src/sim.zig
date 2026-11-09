@@ -312,6 +312,16 @@ pub const Sim = struct {
     pub fn setHardware(self: *Sim, realistic: bool, odometry: bool) bool {
         const h = &(self.hw orelse return false);
         h.setProfile(if (realistic) .realistic else .ideal);
+        // An estimated pose drifts: the maze solver then needs wall alignment (see wallfollow.Config.wall_align).
+        if (self.auto) |*a| switch (a.nav) {
+            .maze => |*m| {
+                m.cfg.wall_align = odometry;
+                // the diagonal echo comes from the cone ray nearest the wall's normal (see Config.diag_angle)
+                m.cfg.diag_angle = std.math.degreesToRadians(45.0 + h.ucfg.cone_half_deg);
+                m.cfg.diag_angle_front = std.math.degreesToRadians(45.0 - h.ucfg.cone_half_deg);
+            },
+            else => {},
+        };
         if (odometry and !self.use_odometry) {
             if (self.pose2d()) |p| h.setOdometry(.{ .x = p.x, .y = p.y, .yaw = p.yaw });
         }

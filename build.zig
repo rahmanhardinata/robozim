@@ -327,7 +327,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/maze_trace.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+            .imports = &.{ .{ .name = "core", .module = addCore(b, target, optimize) }, .{ .name = "hw_options", .module = hw_options } },
         }),
     });
     mazetrace.root_module.addAnonymousImport("maze.mjb", .{ .root_source_file = mt_mjb });

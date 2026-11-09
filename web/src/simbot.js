@@ -84,6 +84,19 @@ export class Simbot {
     return { x: a[0], y: a[1], kind: ['patrol', 'click', 'exit'][a[2]] ?? 'patrol' };
   }
 
+  // --- virtual hardware (core/src/hardware.zig) ---
+  /** realistic: HC-SR04-like sensors; odometry: the autopilot navigates by encoder odometry instead of the true pose */
+  setHardware(realistic, odometry) { return this.x.simbot_set_hardware(realistic ? 1 : 0, odometry ? 1 : 0) === 0; }
+  /** Latest ultrasonic readings (m), 8 slots counter-clockwise from the front; -1 = no sensor in that slot. */
+  us() { return new Float64Array(this.memory.buffer, this.x.simbot_us_ptr(), this.x.simbot_us_count()); }
+  /** @returns {{x:number,y:number,yaw:number}|null} pose estimated from the wheel encoders */
+  odom() {
+    this._odom ??= this.x.simbot_alloc(24);
+    if (this.x.simbot_odom(this._odom) !== 0) return null;
+    const a = new Float64Array(this.memory.buffer, this._odom, 3);
+    return { x: a[0], y: a[1], yaw: a[2] };
+  }
+
   sensorData() { return new Float64Array(this.memory.buffer, this.x.simbot_sensordata_ptr(), this.x.simbot_nsensordata()); }
   siteXpos() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xpos_ptr(), this.x.simbot_nsite() * 3); }
   siteXmat() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xmat_ptr(), this.x.simbot_nsite() * 9); }
