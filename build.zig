@@ -100,7 +100,7 @@ fn addCompilerSources(b: *std.Build, mod: *std.Build.Module) void {
 }
 
 /// Models compiled to MJB by `zig build mjb`.
-const models = [_][]const u8{ "falling_box", "playground", "mobile_robot", "maze" };
+const models = [_][]const u8{ "falling_box", "playground", "mobile_robot", "maze", "arm" };
 
 /// Runtime engine static library for `target` (stubs.zig supplies symbols that live in the C++ compiler).
 fn addEngine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
@@ -350,5 +350,22 @@ pub fn build(b: *std.Build) void {
     hwtest.root_module.addAnonymousImport("mobile_robot.mjb", .{ .root_source_file = hw_mjb });
     hwtest.root_module.linkLibrary(engine);
     b.step("hwtest", "Build hwtest (zig-out/bin/hwtest)").dependOn(&b.addInstallArtifact(hwtest, .{}).step);
+
+    // --- armtest: the 3-DOF arm picks and places a box (native physics check) ---
+    const arm_run = b.addRunArtifact(mjcompile);
+    arm_run.addFileArg(b.path("models/arm.xml"));
+    const arm_mjb = arm_run.addOutputFileArg("arm.mjb");
+    const armtest = b.addExecutable(.{
+        .name = "armtest",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/arm_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+        }),
+    });
+    armtest.root_module.addAnonymousImport("arm.mjb", .{ .root_source_file = arm_mjb });
+    armtest.root_module.linkLibrary(engine);
+    b.step("armtest", "Build armtest (zig-out/bin/armtest)").dependOn(&b.addInstallArtifact(armtest, .{}).step);
 }
 

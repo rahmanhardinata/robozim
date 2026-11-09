@@ -51,6 +51,11 @@ re-aligning itself on the walls and counting cells. `zig build hwtest` measures 
 Native tests: `zig build robottest`, `zig build autotest`, `zig build mazetest` (then run
 `zig-out/bin/<name>`). `zig build mazetest -Dmaze=<path relative to the repo>` tests another maze.
 
+## The arm
+Select **3-DOF arm + gripper**. Sliders move shoulder yaw, shoulder pitch and elbow, and close the gripper. Try:
+open the gripper, lower the hand over the box (shoulder about -37 deg, elbow about 39 deg puts the pads around it),
+close the gripper, raise, turn the shoulder yaw by about 50 deg, lower, open. `zig build armtest` does it automatically.
+
 ## Adding a model
 1. Put `models/<name>.xml` (MJCF) in the repo.
 2. Add `<name>` to the `models` list in `build.zig` and to `MODELS` in `web/src/main.js`.

@@ -1,0 +1,81 @@
+<mujoco model="arm3">
+  <!-- 3-DOF arm (shoulder yaw, shoulder pitch, elbow pitch) with a 2-finger parallel gripper that hangs
+       down from the end of the forearm. Picks a 6 cm box off a table.
+
+       Geometry (metres), chosen so that with the forearm horizontal the fingers straddle the box:
+         shoulder pitch axis  z = 0.50          upper arm 0.30, forearm 0.30
+         table top            z = 0.20          box 6 cm cube, centre z = 0.23
+         gripper pads centre  0.08 below the wrist; grasp wrist height = box centre + 0.095
+       Pitch joints: positive angle RAISES the arm. Gripper control = how far the fingers have closed (m). -->
+  <compiler angle="degree"/>
+  <!-- implicitfast: stiff position servos; elliptic cone + impratio: much firmer friction for grasping -->
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" impratio="10"/>
+
+  <default>
+    <joint damping="1.5" armature="0.01"/>
+    <geom friction="1 0.01 0.001"/>
+  </default>
+
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 0.1" rgba="0.2 0.23 0.29 1"/>
+
+    <!-- table: top at z = 0.20, covers both the pick and the place spot -->
+    <geom name="table" type="box" pos="0.40 0.20 0.10" size="0.25 0.35 0.10" rgba="0.55 0.42 0.3 1"/>
+    <geom name="place_mark" type="box" pos="0.347 0.414 0.2005" size="0.05 0.05 0.0005" contype="0" conaffinity="0" rgba="0.2 0.85 0.45 1"/>
+
+    <!-- the box: free body, friction high enough for the pads to hold it -->
+    <body name="box" pos="0.54 0 0.23">
+      <freejoint name="box_free"/>
+      <geom name="box_geom" type="box" size="0.03 0.03 0.03" mass="0.1" friction="1.5 0.02 0.002" rgba="0.9 0.3 0.25 1"/>
+    </body>
+
+    <!-- arm -->
+    <!-- the column stops 12 cm below the shoulder axis: a lowered upper arm (radius 3 cm) must swing clear of it -->
+    <geom name="column" type="cylinder" pos="0 0 0.19" size="0.07 0.19" rgba="0.35 0.38 0.45 1"/>
+    <body name="turret" pos="0 0 0.45">
+      <joint name="shoulder_yaw" type="hinge" axis="0 0 1" range="-170 170"/>
+      <geom name="turret_geom" type="cylinder" pos="0 0 0.02" size="0.055 0.07" mass="0.5" rgba="0.3 0.55 0.9 1"/>
+      <body name="upper" pos="0 0 0.05">
+        <joint name="shoulder_pitch" type="hinge" axis="0 -1 0" range="-100 90"/>
+        <geom name="upper_geom" type="capsule" fromto="0 0 0 0.30 0 0" size="0.03" mass="0.8" rgba="0.3 0.55 0.9 1"/>
+        <body name="forearm" pos="0.30 0 0">
+          <joint name="elbow" type="hinge" axis="0 -1 0" range="-150 150"/>
+          <geom name="forearm_geom" type="capsule" fromto="0 0 0 0.30 0 0" size="0.025" mass="0.6" rgba="0.95 0.7 0.2 1"/>
+          <!-- hand: its +x axis points DOWN (rotated 90 degrees about y) when the forearm is horizontal -->
+          <body name="hand" pos="0.30 0 0" euler="0 90 0">
+            <geom name="palm" type="box" pos="0.025 0 0" size="0.025 0.075 0.02" mass="0.15" rgba="0.25 0.25 0.28 1"/>
+            <body name="finger_l" pos="0.08 0.055 0">
+              <joint name="finger_l" type="slide" axis="0 -1 0" range="0 0.035" damping="3"/>
+              <geom name="pad_l" type="box" size="0.03 0.008 0.025" mass="0.05" friction="2 0.02 0.002" rgba="0.9 0.9 0.92 1"/>
+            </body>
+            <body name="finger_r" pos="0.08 -0.055 0">
+              <joint name="finger_r" type="slide" axis="0 1 0" range="0 0.035" damping="3"/>
+              <geom name="pad_r" type="box" size="0.03 0.008 0.025" mass="0.05" friction="2 0.02 0.002" rgba="0.9 0.9 0.92 1"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <!-- the right finger mirrors the left one, so one actuator closes both -->
+  <equality>
+    <joint joint1="finger_r" joint2="finger_l" polycoef="0 1 0 0 0"/>
+  </equality>
+
+  <!-- Position servos: ctrl = target angle (rad) / finger closure (m) -->
+  <actuator>
+    <position name="shoulder_yaw"   joint="shoulder_yaw"   kp="150" kv="15" ctrlrange="-2.97 2.97" forcerange="-40 40"/>
+    <position name="shoulder_pitch" joint="shoulder_pitch" kp="400" kv="40" ctrlrange="-1.74 1.57" forcerange="-80 80"/>
+    <position name="elbow"          joint="elbow"          kp="250" kv="25" ctrlrange="-2.6 2.6"   forcerange="-50 50"/>
+    <!-- gripper: target closure beyond the box width squeezes with at most 12 N -->
+    <position name="gripper"        joint="finger_l"       kp="400" kv="8"  ctrlrange="0 0.035"    forcerange="-12 12"/>
+  </actuator>
+
+  <sensor>
+    <jointpos name="q_shoulder_yaw"   joint="shoulder_yaw"/>
+    <jointpos name="q_shoulder_pitch" joint="shoulder_pitch"/>
+    <jointpos name="q_elbow"          joint="elbow"/>
+    <jointpos name="q_gripper"        joint="finger_l"/>
+  </sensor>
+</mujoco>

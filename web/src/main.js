@@ -8,6 +8,7 @@ const status = (msg, isErr = false) => { $('status').textContent = msg; $('statu
 const MODELS = [
   ['mobile_robot', 'Mobile robot (arena)', { position: [0, -8.5, 6.5], target: [0, 0, 0] }],
   ['maze', 'Maze (8 ultrasonic sensors)', { position: [0, -1.5, 9.5], target: [0, 0, 0] }],
+  ['arm', '3-DOF arm + gripper (pick up the box)', { position: [1.5, -1.4, 1.0], target: [0.4, 0.1, 0.35] }],
   ['playground', 'Playground (box, sphere, capsule, cylinder)', { position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] }],
   ['falling_box', 'Falling box', { position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] }],
 ];
@@ -29,6 +30,7 @@ const V_MAX = 0.6, W_MAX = 1.8;   // teleop speeds: m/s and rad/s
 
 let sim, scene, playing = true, speed = 1, last = 0, acc = 0;
 let robot = null;                 // null when the loaded model has no drivable robot
+let actuators = [];               // slider rows for models that have actuators but no drivable robot (the arm)
 let mode = 'manual';              // 'manual' (keyboard) | 'auto' (core/src/autopilot.zig)
 const keys = new Set();
 const ARENA_LIMIT = 4.3;          // ignore clicks outside the walls (+-4.5 m)
@@ -50,6 +52,7 @@ async function loadModel(name) {
   scene.buildBeams(robot ? robot.sensors.length : 0);
   $('hud').hidden = !robot;
   if (robot) buildHud();
+  buildActuatorPanel();
   mode = 'manual';                 // a freshly loaded model starts under keyboard control
   $('hw-realistic').checked = false;      // a fresh model starts with ideal sensors and the true pose
   $('hw-odom').checked = false;
@@ -73,6 +76,40 @@ function buildHud() {
     s.bar = row.querySelector('i');
     s.val = row.querySelector('.sval');
     box.append(row);
+  }
+}
+
+/** One slider per actuator, for models with actuators and no drivable robot (e.g. the arm). */
+function buildActuatorPanel() {
+  const box = $('acts');
+  box.replaceChildren();
+  actuators = [];
+  const show = !robot && sim.nu > 0;
+  $('actpanel').hidden = !show;
+  if (!show) return;
+  const ctrl = sim.ctrl();
+  for (let i = 0; i < sim.nu; i++) {
+    const a = sim.actuator(i);
+    const row = document.createElement('div');
+    row.className = 'arow';
+    row.innerHTML = '<span class="alabel"></span><input type="range"><span class="aval"></span>';
+    row.querySelector('.alabel').textContent = a.name;
+    const slider = row.querySelector('input');
+    slider.min = a.lo; slider.max = a.hi; slider.step = (a.hi - a.lo) / 400; slider.value = ctrl[i];
+    slider.oninput = () => sim.setCtrl(i, Number(slider.value));
+    const val = row.querySelector('.aval');
+    actuators.push({ a, slider, val, i });
+    box.append(row);
+  }
+}
+
+/** Read each actuator back (the joint's real position, which lags the slider) and show it. */
+function updateActuatorPanel() {
+  if (!actuators.length) return;
+  const len = sim.actuatorLength();
+  for (const r of actuators) {
+    const v = len[r.i];
+    r.val.textContent = r.a.name === 'gripper' ? `${(v * 1000).toFixed(0)} mm` : `${(v * 180 / Math.PI).toFixed(0)}°`;
   }
 }
 
@@ -176,6 +213,7 @@ function frame(now) {
   }
   scene.sync(sim);
   if (robot) updateRobotView();
+  updateActuatorPanel();
   scene.render();
   $('time').textContent = `t = ${sim.time.toFixed(2)} s`;
 }
@@ -191,7 +229,7 @@ async function main() {
   for (const [id, label] of MODELS) sel.add(new Option(label, id));
   sel.onchange = () => { sel.blur(); loadModel(sel.value).catch((e) => status(e.message, true)); };
   $('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; };
-  $('reset').onclick = () => { sim.reset(); acc = 0; };
+  $('reset').onclick = () => { sim.reset(); acc = 0; for (const r of actuators) r.slider.value = sim.ctrl()[r.i]; };
   $('speed').oninput = (e) => { speed = Number(e.target.value); $('speedv').textContent = `${speed}×`; };
 
   const applyHardware = () => sim.setHardware($('hw-realistic').checked, $('hw-odom').checked);

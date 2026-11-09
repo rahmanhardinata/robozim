@@ -26,6 +26,14 @@
   #hud { position:fixed; top:12px; right:12px; width:260px; padding:10px 12px; border-radius:10px;
          background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid #2a3140; }
   #hud[hidden] { display:none; }
+  #actpanel { position:fixed; top:12px; right:12px; width:310px; padding:10px 12px; border-radius:10px;
+              background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid #2a3140; }
+  #actpanel[hidden] { display:none; }
+  #actpanel h2 { margin:0 0 8px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); font-weight:600; }
+  .arow { display:grid; grid-template-columns:104px 1fr 56px; gap:8px; align-items:center; margin:7px 0; }
+  .alabel { color:var(--dim); }
+  .arow input[type=range] { width:100%; }
+  .aval { text-align:right; font-variant-numeric:tabular-nums; }
   #hud h2 { margin:0 0 8px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); font-weight:600; }
   .srow { display:grid; grid-template-columns:78px 1fr 56px; gap:8px; align-items:center; margin:5px 0; }
   .slabel { color:var(--dim); }
@@ -85,6 +93,11 @@
   <div class="help" id="help-manual"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to drive &middot; <kbd>M</kbd> auto</div>
   <div class="help" id="help-auto" hidden>Click the floor to send the robot there &middot; <kbd>M</kbd> manual</div>
   <div class="help" id="help-maze" hidden>The robot solves the maze by itself (left-hand rule) &middot; <kbd>M</kbd> manual</div>
+</aside>
+<aside id="actpanel" hidden>
+  <h2>Actuators</h2>
+  <div id="acts"></div>
+  <div class="help">Drag a slider to move that joint. Close the gripper on the box, lift, swing, open.</div>
 </aside>
 <div id="status"></div>
 <script type="module" src="./src/main.js"></script>

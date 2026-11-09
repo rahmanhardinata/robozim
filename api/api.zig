@@ -260,3 +260,40 @@ export fn simbot_set_pwm(left: i32, right: i32) c_int {
 }
 
 const hardware_slots: i32 = core.hardware.slots;
+
+// --- actuators, generic: any model's actuators can be driven without robot-specific code --------
+
+/// Number of actuators (and the length of the `ctrl` array).
+export fn simbot_nu() i32 {
+    return if (sim) |s| @intCast(s.model.*.nu) else 0;
+}
+
+/// The control vector, one entry per actuator: write targets here (a position servo's target angle /
+/// length, a velocity servo's speed, ...). Cleared to 0 by `simbot_reset`.
+export fn simbot_ctrl_ptr() ?[*]f64 {
+    return if (sim) |s| s.data.*.ctrl else null;
+}
+
+/// NUL-terminated name of actuator `i` (lives in the model; valid until the next `simbot_load`).
+export fn simbot_actuator_name_ptr(i: i32) ?[*:0]const u8 {
+    const s = sim orelse return null;
+    if (i < 0 or i >= s.model.*.nu) return null;
+    const adr: usize = @intCast(s.model.*.name_actuatoradr[@intCast(i)]);
+    return @ptrCast(s.model.*.names + adr);
+}
+
+/// Control range of actuator `i` to out[0..2] = low, high. 0 ok, -1 if out of range / unlimited.
+export fn simbot_actuator_range(i: i32, out: [*]f64) c_int {
+    const s = sim orelse return -1;
+    if (i < 0 or i >= s.model.*.nu) return -1;
+    const k: usize = @intCast(i);
+    if (!s.model.*.actuator_ctrllimited[k]) return -1;
+    out[0] = s.model.*.actuator_ctrlrange[2 * k];
+    out[1] = s.model.*.actuator_ctrlrange[2 * k + 1];
+    return 0;
+}
+
+/// Where each actuator currently is: for a position servo on a joint, that joint's angle / displacement.
+export fn simbot_actuator_length_ptr() ?[*]const f64 {
+    return if (sim) |s| s.data.*.actuator_length else null;
+}

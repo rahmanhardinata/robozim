@@ -183,3 +183,20 @@ the walls and cell counts). Native vs wasm with the same call sequence: 32 turns
 bit-identical (the ideal profile still is): the noise generator and cone rays use sin/cos/log, whose last digits differ
 between the wasm and native math libraries, and contact physics amplifies that. Same behaviour, not the same trace.
 
+## D-011 — 3-DOF arm + gripper (models/arm.xml) (2026-11-10)
+Shoulder yaw, shoulder pitch, elbow pitch (position servos) and a 2-finger parallel gripper that hangs down from the
+forearm (one actuator, the right finger mirrors the left through an equality constraint). Picks a 6 cm box off a table
+and puts it on a mark. `zig build armtest` scripts the whole task with analytic inverse kinematics and judges by where
+the box REALLY ends up: lifted 0.153 m, set down 4 mm from the mark at its exact resting height.
+Same sequence driven from the browser's API inside wasm (V8): box rises 0.154 m (native 0.153).
+Lessons:
+- First run: the shoulder stalled at -0.29 rad although -0.65 was commanded, so the fingers closed in mid-air. The
+  upper arm (a capsule, radius 3 cm) was resting on the top edge of the support column, 5 cm below the shoulder axis.
+  Geometry, not control: the column now stops 12 cm below the axis. Compare actual vs wanted joint angles FIRST.
+- Grasping recipe that worked without tuning: `cone="elliptic" impratio="10"`, pad friction 2 / box friction 1.5,
+  `implicitfast`, a closure target beyond the box width (squeeze capped by `forcerange`), `kv` on every servo.
+- With 3 DOF (yaw + 2 pitch) the gripper's tilt is fixed by where the hand is (tilt = shoulder + elbow angle). A hand
+  hanging perpendicular to the forearm is vertical only when the forearm is horizontal, which fixes the reach for a
+  top-down grasp (here 0.54 m); other radii tilt it. A 4th joint (wrist pitch) would remove that limit.
+- New generic API: simbot_nu / ctrl_ptr / actuator_name_ptr / actuator_range / actuator_length_ptr; the viewer builds a
+  slider per actuator for any model that has actuators and no drivable robot.

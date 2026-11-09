@@ -101,6 +101,23 @@ export class Simbot {
   siteXpos() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xpos_ptr(), this.x.simbot_nsite() * 3); }
   siteXmat() { return new Float64Array(this.memory.buffer, this.x.simbot_site_xmat_ptr(), this.x.simbot_nsite() * 9); }
 
+  // --- actuators (generic) ---
+  get nu() { return this.x.simbot_nu(); }
+  /** @returns {{name:string, lo:number, hi:number}} */
+  actuator(i) {
+    const p = this.x.simbot_actuator_name_ptr(i);
+    const bytes = new Uint8Array(this.memory.buffer);
+    let end = p; while (bytes[end] !== 0) end++;
+    const name = new TextDecoder().decode(bytes.subarray(p, end));
+    this._rng ??= this.x.simbot_alloc(16);
+    const ok = this.x.simbot_actuator_range(i, this._rng) === 0;
+    const r = new Float64Array(this.memory.buffer, this._rng, 2);
+    return { name, lo: ok ? r[0] : -1, hi: ok ? r[1] : 1 };
+  }
+  setCtrl(i, v) { new Float64Array(this.memory.buffer, this.x.simbot_ctrl_ptr(), this.nu)[i] = v; }
+  ctrl() { return new Float64Array(this.memory.buffer, this.x.simbot_ctrl_ptr(), this.nu); }
+  actuatorLength() { return new Float64Array(this.memory.buffer, this.x.simbot_actuator_length_ptr(), this.nu); }
+
   step(n = 1) { this.x.simbot_step(n); }
   reset() { this.x.simbot_reset(); }
   get time() { return this.x.simbot_time(); }
