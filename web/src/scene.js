@@ -115,7 +115,7 @@ export class Scene {
     this.group.clear();
     this.meshes = [];
     const unsupported = new Set();
-    const type = sim.geomType(), size = sim.geomSize(), rgba = sim.geomRgba();
+    const type = sim.geomType(), size = sim.geomSize(), rgba = sim.geomRgba(), dataid = sim.geomDataId();
 
     for (let i = 0; i < sim.ngeom; i++) {
       const s = [size[3 * i], size[3 * i + 1], size[3 * i + 2]];
@@ -134,6 +134,16 @@ export class Scene {
         case GEOM.CYLINDER:  // size = [radius, half-length], axis = local z
           geo = new THREE.CylinderGeometry(s[0], s[0], 2 * s[1], 32).rotateX(Math.PI / 2); break;
         case GEOM.BOX: geo = new THREE.BoxGeometry(2 * s[0], 2 * s[1], 2 * s[2]); break;
+        case GEOM.MESH: {                    // e.g. the triangular prism of the project builder
+          const m = sim.meshGeometry(dataid[i]);
+          if (!m) { unsupported.add(type[i]); break; }
+          geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+          geo.setIndex(new THREE.BufferAttribute(m.indices, 1));
+          geo = geo.toNonIndexed();          // flat shading: every face keeps its own normal
+          geo.computeVertexNormals();
+          break;
+        }
         default: unsupported.add(type[i]);
       }
       if (!geo) { this.meshes.push(null); continue; }

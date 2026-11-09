@@ -1,12 +1,17 @@
 import { Simbot } from './simbot.js';
 import { Scene } from './scene.js';
+import { toMjcf, compile } from './builder.js';
+import { mountBuilder } from './builder-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg, isErr = false) => { $('status').textContent = msg; $('status').className = isErr ? 'err' : ''; };
 
+const PROJECT = '__project__';   // not a file: built from the shapes in the "New project" panel
+
 // view: camera position + look-at target for this model
 const MODELS = [
   ['mobile_robot', 'Mobile robot (arena)', { position: [0, -8.5, 6.5], target: [0, 0, 0] }],
+  [PROJECT, 'New project (add your own shapes)', { position: [1.8, -2.1, 1.5], target: [0, 0, 0.2] }],
   ['maze', 'Maze (8 ultrasonic sensors)', { position: [0, -1.5, 9.5], target: [0, 0, 0] }],
   ['arm', '3-DOF arm + gripper (pick up the box)', { position: [1.5, -1.4, 1.0], target: [0.4, 0.1, 0.35] }],
   ['playground', 'Playground (box, sphere, capsule, cylinder)', { position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] }],
@@ -29,6 +34,8 @@ const REQUIRED = new Set(['range_front', 'range_left', 'range_right']);   // a d
 const V_MAX = 0.6, W_MAX = 1.8;   // teleop speeds: m/s and rad/s
 
 let sim, scene, playing = true, speed = 1, last = 0, acc = 0;
+let builder = null;               // the New project panel (mounted once)
+let lastModel = null;
 let robot = null;                 // null when the loaded model has no drivable robot
 let actuators = [];               // slider rows for models that have actuators but no drivable robot (the arm)
 let mode = 'manual';              // 'manual' (keyboard) | 'auto' (core/src/autopilot.zig)
@@ -37,11 +44,19 @@ const ARENA_LIMIT = 4.3;          // ignore clicks outside the walls (+-4.5 m)
 
 async function loadModel(name) {
   const entry = MODELS.find((m) => m[0] === name);
-  const res = await fetch(`./public/models/${name}.mjb`);
-  if (!res.ok) throw new Error(`models/${name}.mjb: HTTP ${res.status} (did you run "zig build web"?)`);
-  sim.load(new Uint8Array(await res.arrayBuffer()));
+  $('builder').hidden = name !== PROJECT;
+  let bytes;
+  if (name === PROJECT) {
+    bytes = await compile(toMjcf(builder.shapes()));          // compiled by the dev server (tools/serve.py)
+  } else {
+    const res = await fetch(`./public/models/${name}.mjb`);
+    if (!res.ok) throw new Error(`models/${name}.mjb: HTTP ${res.status} (did you run "zig build web"?)`);
+    bytes = new Uint8Array(await res.arrayBuffer());
+  }
+  sim.load(bytes);
   const unsupported = scene.build(sim);
-  scene.setView(entry[2].position, entry[2].target);
+  if (name !== lastModel) scene.setView(entry[2].position, entry[2].target);   // keep the camera while rebuilding a project
+  lastModel = name;
   acc = 0;
 
   // Is there a robot? (a sensor + site per entry, and a drive; pose is read from body "base")
@@ -225,6 +240,7 @@ async function main() {
   status('loading simbot.wasm…');
   sim = await Simbot.create('./public/simbot.wasm');
 
+  builder = mountBuilder($('builder'), { onBuild: () => loadModel(PROJECT).then(() => builder.setMessage('Built.')).catch((e) => { status(e.message, true); builder.setMessage(e.message); }) });
   const sel = $('model');
   for (const [id, label] of MODELS) sel.add(new Option(label, id));
   sel.onchange = () => { sel.blur(); loadModel(sel.value).catch((e) => status(e.message, true)); };

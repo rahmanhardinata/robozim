@@ -297,3 +297,33 @@ export fn simbot_actuator_range(i: i32, out: [*]f64) c_int {
 export fn simbot_actuator_length_ptr() ?[*]const f64 {
     return if (sim) |s| s.data.*.actuator_length else null;
 }
+
+// --- meshes (geom type 7): the triangles to draw ---------------------------------------------
+
+/// For each geom, the id of its mesh (or -1 when it has none).
+export fn simbot_geom_dataid_ptr() ?[*]const c_int {
+    return if (sim) |s| s.model.*.geom_dataid else null;
+}
+
+/// Where mesh `mesh` lives in the shared arrays: out = [first vertex, vertex count, first face, face count].
+/// 0 ok, -1 if there is no such mesh.
+export fn simbot_mesh_info(mesh: i32, out: [*]i32) c_int {
+    const s = sim orelse return -1;
+    if (mesh < 0 or mesh >= s.model.*.nmesh) return -1;
+    const k: usize = @intCast(mesh);
+    out[0] = s.model.*.mesh_vertadr[k];
+    out[1] = s.model.*.mesh_vertnum[k];
+    out[2] = s.model.*.mesh_faceadr[k];
+    out[3] = s.model.*.mesh_facenum[k];
+    return 0;
+}
+
+/// All mesh vertices, 3 floats each, in the geom's own frame (MuJoCo has already re-centred them).
+export fn simbot_mesh_vert_ptr() ?[*]const f32 {
+    return if (sim) |s| s.model.*.mesh_vert else null;
+}
+
+/// All mesh triangles, 3 vertex indices each (relative to the mesh's first vertex).
+export fn simbot_mesh_face_ptr() ?[*]const c_int {
+    return if (sim) |s| s.model.*.mesh_face else null;
+}

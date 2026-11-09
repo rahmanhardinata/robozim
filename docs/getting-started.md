@@ -5,7 +5,7 @@ Requirements: Zig 0.17.0, git, Python 3 (only to serve the web folder).
 ```sh
 git clone --recurse-submodules <repo> && cd simbot   # MuJoCo + deps are submodules
 zig build web                  # builds web/public/simbot.wasm + web/public/models/*.mjb
-python -m http.server 8765 -d web
+python tools/serve.py 8765
 # open http://localhost:8765
 ```
 
@@ -51,6 +51,13 @@ re-aligning itself on the walls and counting cells. `zig build hwtest` measures 
 Native tests: `zig build robottest`, `zig build autotest`, `zig build mazetest` (then run
 `zig-out/bin/<name>`). `zig build mazetest -Dmaze=<path relative to the repo>` tests another maze.
 
+## New project (build your own scene)
+Select **New project** and add shapes: **Box, Cylinder, Sphere, Triangle** (a triangular prism). Each shape has a size,
+a position (x, y, z in metres), a turn angle and a colour; tick **fixed** for things that must stay put (a wall, a
+table, a ramp), leave it unticked for things that fall and can be pushed. Press **Build & run**. Your shapes are
+remembered in the browser. This needs the compile server, so start the viewer with `python tools/serve.py`
+(`python -m http.server` can show the other models but cannot build a project). `zig build mjcompile` must have been run once.
+
 ## The arm
 Select **3-DOF arm + gripper**. Sliders move shoulder yaw, shoulder pitch and elbow, and close the gripper. Try:
 open the gripper, lower the hand over the box (shoulder about -37 deg, elbow about 39 deg puts the pads around it),
@@ -65,4 +72,4 @@ MJB files only load with the exact MuJoCo version that wrote them; always rebuil
 both together (`zig build web` does).
 
 If the page says "404 Cannot locate document", another program owns that port (8080 is
-commonly taken, e.g. by vendor software). Pick any free port: `python -m http.server <port> -d web`.
+commonly taken, e.g. by vendor software). Pick any free port: `python tools/serve.py <port>`.

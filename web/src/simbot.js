@@ -118,6 +118,19 @@ export class Simbot {
   ctrl() { return new Float64Array(this.memory.buffer, this.x.simbot_ctrl_ptr(), this.nu); }
   actuatorLength() { return new Float64Array(this.memory.buffer, this.x.simbot_actuator_length_ptr(), this.nu); }
 
+  // --- meshes ---
+  geomDataId() { return new Int32Array(this.memory.buffer, this.x.simbot_geom_dataid_ptr(), this.ngeom); }
+
+  /** Triangles of mesh `mesh` as copies: {positions: Float32Array (xyz per vertex), indices: Uint32Array}, or null. */
+  meshGeometry(mesh) {
+    this._minfo ??= this.x.simbot_alloc(16);
+    if (this.x.simbot_mesh_info(mesh, this._minfo) !== 0) return null;
+    const [vadr, vnum, fadr, fnum] = new Int32Array(this.memory.buffer, this._minfo, 4);
+    const verts = new Float32Array(this.memory.buffer, this.x.simbot_mesh_vert_ptr() + 12 * vadr, 3 * vnum);
+    const faces = new Int32Array(this.memory.buffer, this.x.simbot_mesh_face_ptr() + 12 * fadr, 3 * fnum);
+    return { positions: Float32Array.from(verts), indices: Uint32Array.from(faces) };
+  }
+
   step(n = 1) { this.x.simbot_step(n); }
   reset() { this.x.simbot_reset(); }
   get time() { return this.x.simbot_time(); }

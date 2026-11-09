@@ -200,3 +200,21 @@ Lessons:
   top-down grasp (here 0.54 m); other radii tilt it. A 4th joint (wrist pitch) would remove that limit.
 - New generic API: simbot_nu / ctrl_ptr / actuator_name_ptr / actuator_range / actuator_length_ptr; the viewer builds a
   slider per actuator for any model that has actuators and no drivable robot.
+
+## D-012 — "New project" builder and the compile server (2026-11-10)
+Add box / cylinder / sphere / triangle (a right-angled triangular PRISM: a 2-D triangle cannot be a solid) in the
+browser, then simulate them with MuJoCo. No CAD library.
+Constraint that shaped it: MuJoCo's model COMPILER cannot run in wasm (C++ exceptions), only the runtime can. So the
+browser writes MJCF text (`web/src/builder.js`), POSTs it to `tools/serve.py` (stdlib Python, localhost only), which runs
+the native `mjcompile` and returns the MJB; the viewer then loads it like any other model. This is the first thing that
+needs more than a static file server; `python -m http.server` still serves every other model.
+Alternatives rejected: a pool of pre-compiled shapes whose sizes are patched at runtime (needs hand-recomputing
+geom_rbound/aabb/mass/inertia for every type, and mesh sizes cannot be patched at all); compiling MuJoCo's compiler to
+wasm32-wasi (see D-003/D-004).
+- The prism is an inline `<mesh vertex=...>`; MuJoCo recentres it on its centre of mass, so the geom frame is the COM
+  (the body's `pos` is the bounding-box centre; the geom is drawn at the COM, which is what you see).
+- New C ABI to draw meshes: geom_dataid / mesh_info / mesh_vert / mesh_face. Mesh face indices are RELATIVE to the mesh
+  (checked on the second mesh of a model, where a global index would have exposed itself).
+- Verified end to end (V8 + the real builder.js + the real server): box, cylinder, sphere and prisms land at their exact
+  resting heights; invalid input comes back as HTTP 400 with MuJoCo's own message; empty body 413.
+- NOT verified: how the panel and the shapes LOOK in a browser (no browser here).

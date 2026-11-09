@@ -23,6 +23,7 @@ Not started on purpose. When picked up:
    Open: a smarter solver (flood fill / mapping) that finds the SHORT way, not just any way.
    (done) Virtual hardware layer (D-010): HC-SR04-like sensors, encoders, odometry, PWM motors; the maze solver
    works by odometry + walls (7 of 9 mazes in the hardest mode).
+   (done) 3-DOF arm + gripper (D-011) and a New-project builder with box/cylinder/sphere/prism (D-012).
    Open: HIL protocol on top of this layer; a solver that survives wheel slip on the longest mazes.
 3. Mesh / heightfield geoms in the viewer.
 
