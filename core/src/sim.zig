@@ -6,6 +6,8 @@ const DiffDrive = @import("actuators.zig").DiffDrive;
 const sensors = @import("sensors.zig");
 const autopilot = @import("autopilot.zig");
 const wallfollow = @import("wallfollow.zig");
+const hardware = @import("hardware.zig");
+const Motor = @import("actuators.zig").Motor;
 
 pub const Pose2D = struct { x: f64, y: f64, yaw: f64 };
 
@@ -57,8 +59,12 @@ pub const Sim = struct {
     base: ?usize,
     /// Present when the model has a drive, a base and the sensors its autopilot needs.
     auto: ?Auto,
+    /// Virtual sensors, encoders and odometry (hardware.zig); present for robots with a drive + the 3 front sensors.
+    hw: ?hardware.Hardware,
+    /// The autopilot navigates by odometry (an estimate that drifts) instead of the simulator's true pose.
+    use_odometry: bool = false,
     mode: Mode = .manual,
-    /// Physics steps since reset; the autopilot runs every `ctrl_every` steps.
+    /// Physics steps since reset; the autopilot (and the hardware tick) run every `ctrl_every` steps.
     phase: u64 = 0,
     ctrl_every: u64,
 
@@ -75,7 +81,13 @@ pub const Sim = struct {
         const dt = model.*.opt.timestep;
         const every: u64 = @max(1, @as(u64, @intFromFloat(@round(control_period_s / dt))));
         const auto: ?Auto = if (drive != null and base != null) buildAuto(model, every, dt) else null;
-        return .{ .model = model, .data = data, .drive = drive, .base = base, .auto = auto, .ctrl_every = every };
+        var hw: ?hardware.Hardware = null;
+        if (drive != null and base != null) {
+            const p = poseOf(data, base.?);
+            hw = hardware.Hardware.init(model, data, base.?, drive.?.radius, drive.?.track, mj.numeric(model, "range_max") orelse 6, .{ .x = p.x, .y = p.y, .yaw = p.yaw });
+            if (hw) |*h| h.tick(model, data); // readings valid before the first step
+        }
+        return .{ .model = model, .data = data, .drive = drive, .base = base, .auto = auto, .hw = hw, .ctrl_every = every };
     }
 
     fn buildAuto(model: *const c.mjModel, every: u64, dt: f64) ?Auto {
@@ -112,7 +124,10 @@ pub const Sim = struct {
 
     pub fn step(self: *Sim, n: u32) void {
         for (0..n) |_| {
-            if (self.mode == .auto and self.phase % self.ctrl_every == 0) self.autoTick();
+            if (self.phase % self.ctrl_every == 0) {
+                if (self.hw) |*h| h.tick(self.model, self.data);
+                if (self.mode == .auto) self.autoTick();
+            }
             c.mj_step(self.model, self.data);
             self.phase += 1;
         }
@@ -122,6 +137,10 @@ pub const Sim = struct {
         c.mj_resetData(self.model, self.data);
         c.mj_forward(self.model, self.data);
         self.phase = 0;
+        if (self.hw) |*h| {
+            if (self.pose2d()) |p| h.reset(self.data, .{ .x = p.x, .y = p.y, .yaw = p.yaw });
+            h.tick(self.model, self.data);
+        }
         if (self.auto) |*a| {
             switch (a.nav) {
                 .waypoint => |*w| w.reset(),
@@ -149,11 +168,28 @@ pub const Sim = struct {
         return if (v < 0) max else @min(v, max); // a negative reading means "no hit"
     }
 
+    /// What the autopilot sees on ultrasonic slot `slot`: the virtual hardware's reading when there is
+    /// one, else the raw MuJoCo rangefinder at `raw_adr`.
+    fn ultrasonic(self: *const Sim, slot: usize, raw_adr: usize, range_max: f64) f64 {
+        if (self.hw) |h| return h.us[slot];
+        return clampRange(self.data.*.sensordata[raw_adr], range_max);
+    }
+
+    /// The pose the autopilot navigates by.
+    fn controlPose(self: *const Sim) ?Pose2D {
+        if (self.use_odometry) {
+            if (self.hw) |h| {
+                const o = h.odomPose();
+                return .{ .x = o.x, .y = o.y, .yaw = o.yaw };
+            }
+        }
+        return self.pose2d();
+    }
+
     /// One autopilot tick: read pose + ranges, command the wheels.
     fn autoTick(self: *Sim) void {
         const a = &(self.auto orelse return);
-        const p = self.pose2d() orelse return;
-        const sd = self.data.*.sensordata;
+        const p = self.controlPose() orelse return;
         const rm = a.range_max;
         const cmd: struct { v: f64, omega: f64 } = switch (a.nav) {
             .waypoint => |*w| blk: {
@@ -161,23 +197,23 @@ pub const Sim = struct {
                     .x = p.x,
                     .y = p.y,
                     .yaw = p.yaw,
-                    .front = clampRange(sd[a.front], rm),
-                    .left = clampRange(sd[a.left], rm),
-                    .right = clampRange(sd[a.right], rm),
+                    .front = self.ultrasonic(0, a.front, rm),
+                    .left = self.ultrasonic(1, a.left, rm),
+                    .right = self.ultrasonic(7, a.right, rm),
                 });
                 break :blk .{ .v = r.v, .omega = r.omega };
             },
             .maze => |*m| blk: {
                 const rg = a.ring;
                 const r = m.update(.{ .x = p.x, .y = p.y, .yaw = p.yaw, .ring = .{
-                    .f = clampRange(sd[rg[0]], rm),
-                    .fl = clampRange(sd[rg[1]], rm),
-                    .l = clampRange(sd[rg[2]], rm),
-                    .bl = clampRange(sd[rg[3]], rm),
-                    .b = clampRange(sd[rg[4]], rm),
-                    .br = clampRange(sd[rg[5]], rm),
-                    .r = clampRange(sd[rg[6]], rm),
-                    .fr = clampRange(sd[rg[7]], rm),
+                    .f = self.ultrasonic(0, rg[0], rm),
+                    .fl = self.ultrasonic(1, rg[1], rm),
+                    .l = self.ultrasonic(2, rg[2], rm),
+                    .bl = self.ultrasonic(3, rg[3], rm),
+                    .b = self.ultrasonic(4, rg[4], rm),
+                    .br = self.ultrasonic(5, rg[5], rm),
+                    .r = self.ultrasonic(6, rg[6], rm),
+                    .fr = self.ultrasonic(7, rg[7], rm),
                 } });
                 if (m.solved and a.solved_at == null) a.solved_at = self.data.*.time;
                 break :blk .{ .v = r.v, .omega = r.omega };
@@ -269,6 +305,36 @@ pub const Sim = struct {
         }
     }
 
+    // --- virtual hardware -----------------------------------------------------------------
+
+    /// Choose the sensor profile and where the autopilot gets its pose. False if the robot has no
+    /// virtual hardware. Switching odometry on re-anchors it on the true pose (no jump).
+    pub fn setHardware(self: *Sim, realistic: bool, odometry: bool) bool {
+        const h = &(self.hw orelse return false);
+        h.setProfile(if (realistic) .realistic else .ideal);
+        if (odometry and !self.use_odometry) {
+            if (self.pose2d()) |p| h.setOdometry(.{ .x = p.x, .y = p.y, .yaw = p.yaw });
+        }
+        self.use_odometry = odometry;
+        h.tick(self.model, self.data); // fresh readings under the new profile
+        return true;
+    }
+
+    /// Arduino-style motor command: duty -255..255 per wheel (dead band, saturation).
+    pub fn setPwm(self: *Sim, left: i32, right: i32) bool {
+        const dd = self.drive orelse return false;
+        const motor = Motor{};
+        dd.applyWheels(self.data, motor.pwmToRadS(left), motor.pwmToRadS(right));
+        return true;
+    }
+
+    /// Pose estimated from the wheel encoders (dead reckoning).
+    pub fn odomPose(self: *const Sim) ?Pose2D {
+        const h = self.hw orelse return null;
+        const o = h.odomPose();
+        return .{ .x = o.x, .y = o.y, .yaw = o.yaw };
+    }
+
     // --- basics ---------------------------------------------------------------------------
 
     pub fn time(self: *const Sim) f64 {
@@ -286,12 +352,16 @@ pub const Sim = struct {
         return true;
     }
 
-    /// Planar pose of the "base" body (yaw from its quaternion).
+    /// Planar pose of the "base" body (yaw from its quaternion): the simulator's ground truth.
     pub fn pose2d(self: *const Sim) ?Pose2D {
         const b = self.base orelse return null;
-        const p = self.data.*.xpos[3 * b ..][0..3];
-        const q = self.data.*.xquat[4 * b ..][0..4]; // w, x, y, z
-        const yaw = std.math.atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] * q[2] + q[3] * q[3]));
-        return .{ .x = p[0], .y = p[1], .yaw = yaw };
+        return poseOf(self.data, b);
     }
 };
+
+fn poseOf(data: *const c.mjData, body: usize) Pose2D {
+    const p = data.xpos[3 * body ..][0..3];
+    const q = data.xquat[4 * body ..][0..4]; // w, x, y, z
+    const yaw = std.math.atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] * q[2] + q[3] * q[3]));
+    return .{ .x = p[0], .y = p[1], .yaw = yaw };
+}

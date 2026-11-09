@@ -140,3 +140,24 @@ What did NOT work, and why (so nobody repeats it):
   identical "passing" results for every maze. Use relative paths, delete the exe first, check the exit code.
 Browser check (V8 with the real simbot.js, `-u` unbuffered output): maze solved in 261.8 s with 32 turns,
 identical to the native run, so wasm and native are deterministic copies of each other.
+
+## D-010 — Virtual hardware layer (core/src/hardware.zig) (2026-11-09)
+What an Arduino would see, not what physics knows. Two profiles: `ideal` (bit-identical to the old behaviour:
+robottest, autotest and mazetest give the same numbers as before) and `realistic`.
+- Ultrasonic (HC-SR04-like): 5-ray cone of +-15 degrees computed in Zig with `mj_multiRay` at 20 Hz (not the
+  MuJoCo rangefinder, which is evaluated every physics step), nearest echo wins, 2 cm minimum, 5 mm noise
+  (3 mm + 0.2 %), 1 cm steps, "no echo" = exactly max range. Seeded generator: runs are reproducible.
+  Cone check: robot beside the red box, ideal ray flies past (4.34 m), realistic cone sees its corner (1.13 m).
+- Encoders (360 ticks/rev) + odometry (dead reckoning). Motor: PWM -255..255 with a 12 % dead band.
+- Measured on the real robot: odometry drifts ~3 % of distance and ~7 % of rotation (wheel slip), with the
+  occasional hard slip (one 90-degree turn read +65 degrees off). `zig build hwtest`.
+- Realistic sensors + true pose: maze solved on 9/9 mazes (0 % wall contact), arena patrol 12/12 and all
+  click goals (even the old "known limitation" one, thanks to the cone seeing around the pocket's mouth).
+- Realistic sensors + ODOMETRY pose: maze NOT solved (900 s). The cell-by-cell solver assumes a perfect pose:
+  it spins to exact multiples of 90 degrees and drives exactly one cell by pose distance, so a 7 % yaw error
+  per turn leaves it crooked after a few turns. Real micromouse robots fix this with wall alignment (yaw
+  re-synced from the side sensors in corridors) and stop at the front wall instead of by distance.
+- Pitfalls hit while building it: Zig only type-checks functions that are called, so the unit tests passed while
+  `mj_multiRay` still had a wrong argument type (needs `true`, not `1`); odometry test first drove the robot into
+  the red box (wheels spin, odometry reports 3 m); `place()` must re-anchor encoders and odometry after a teleport.
+

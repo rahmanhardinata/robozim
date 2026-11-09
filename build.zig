@@ -258,6 +258,12 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&b.addRunArtifact(core_tests).step);
 
+    // --- virtual hardware switches for the autonomy tests: -Drealistic=true -Dodometry=true ---
+    const hw_opts = b.addOptions();
+    hw_opts.addOption(bool, "realistic", b.option(bool, "realistic", "autotest/mazetest: HC-SR04-like sensors instead of ideal ones") orelse false);
+    hw_opts.addOption(bool, "odometry", b.option(bool, "odometry", "autotest/mazetest: navigate by encoder odometry instead of the true pose") orelse false);
+    const hw_options = hw_opts.createModule();
+
     // --- autotest: autopilot driving the real robot in the arena (native) ---
     const at_run = b.addRunArtifact(mjcompile);
     at_run.addFileArg(b.path("models/mobile_robot.xml"));
@@ -268,7 +274,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/auto_test.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+            .imports = &.{ .{ .name = "core", .module = addCore(b, target, optimize) }, .{ .name = "hw_options", .module = hw_options } },
         }),
     });
     autotest.root_module.addAnonymousImport("mobile_robot.mjb", .{ .root_source_file = at_mjb });
@@ -304,7 +310,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/maze_test.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+            .imports = &.{ .{ .name = "core", .module = addCore(b, target, optimize) }, .{ .name = "hw_options", .module = hw_options } },
         }),
     });
     mazetest.root_module.addAnonymousImport("maze.mjb", .{ .root_source_file = mz_mjb });
@@ -327,4 +333,22 @@ pub fn build(b: *std.Build) void {
     mazetrace.root_module.addAnonymousImport("maze.mjb", .{ .root_source_file = mt_mjb });
     mazetrace.root_module.linkLibrary(engine);
     b.step("mazetrace", "Build the maze solver debug trace").dependOn(&b.addInstallArtifact(mazetrace, .{}).step);
+
+    // --- hwtest: virtual hardware (odometry drift, motor dead band, sensor cone) on the real robot ---
+    const hw_run = b.addRunArtifact(mjcompile);
+    hw_run.addFileArg(b.path("models/mobile_robot.xml"));
+    const hw_mjb = hw_run.addOutputFileArg("mobile_robot.mjb");
+    const hwtest = b.addExecutable(.{
+        .name = "hwtest",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/hw_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "core", .module = addCore(b, target, optimize) }},
+        }),
+    });
+    hwtest.root_module.addAnonymousImport("mobile_robot.mjb", .{ .root_source_file = hw_mjb });
+    hwtest.root_module.linkLibrary(engine);
+    b.step("hwtest", "Build hwtest (zig-out/bin/hwtest)").dependOn(&b.addInstallArtifact(hwtest, .{}).step);
 }
+

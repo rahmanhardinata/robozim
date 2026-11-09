@@ -211,3 +211,52 @@ export fn simbot_solved_at() f64 {
     return s.solvedAt() orelse -1;
 }
 
+// --- virtual hardware (core/src/hardware.zig) ---------------------------------------------
+
+/// `realistic`: 0 = ideal sensors, 1 = HC-SR04-like (cone, noise, 1 cm steps, min range).
+/// `odometry`: 0 = the autopilot uses the true pose, 1 = it uses the pose estimated from the encoders.
+/// 0 ok, -1 if the robot has no virtual hardware.
+export fn simbot_set_hardware(realistic: i32, odometry: i32) c_int {
+    const s = &(sim orelse return -1);
+    return if (s.setHardware(realistic != 0, odometry != 0)) 0 else -1;
+}
+
+/// Ultrasonic slots: 8, one every 45 degrees counter-clockwise from the front
+/// (front, front-left, left, rear-left, rear, rear-right, right, front-right).
+export fn simbot_us_count() i32 {
+    return hardware_slots;
+}
+
+/// Latest ultrasonic readings in metres, one per slot; -1 where the robot has no sensor in that slot.
+/// A reading equal to the sensor's maximum range means "no echo". Updated at 20 Hz of simulated time.
+export fn simbot_us_ptr() ?[*]const f64 {
+    const s = &(sim orelse return null);
+    return if (s.hw) |*h| &h.us else null;
+}
+
+/// Encoder tick counts since reset: out[0] = left, out[1] = right (integers, as f64).
+export fn simbot_encoders(out: [*]f64) c_int {
+    const s = sim orelse return -1;
+    const h = s.hw orelse return -1;
+    out[0] = @floatFromInt(h.ticks_l);
+    out[1] = @floatFromInt(h.ticks_r);
+    return 0;
+}
+
+/// Pose estimated from the encoders: x (m), y (m), yaw (rad). 0 ok, -1 if unavailable.
+export fn simbot_odom(out: [*]f64) c_int {
+    const s = sim orelse return -1;
+    const p = s.odomPose() orelse return -1;
+    out[0] = p.x;
+    out[1] = p.y;
+    out[2] = p.yaw;
+    return 0;
+}
+
+/// Arduino-style motor command: duty -255..255 for each wheel. 0 ok, -1 if there is no drive.
+export fn simbot_set_pwm(left: i32, right: i32) c_int {
+    const s = &(sim orelse return -1);
+    return if (s.setPwm(left, right)) 0 else -1;
+}
+
+const hardware_slots: i32 = core.hardware.slots;

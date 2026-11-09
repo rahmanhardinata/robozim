@@ -4,6 +4,8 @@ const std = @import("std");
 const core = @import("core");
 const c = core.mj.c;
 
+const hw_options = @import("hw_options");
+
 const mjb = @embedFile("maze.mjb");
 
 /// True if any contact involves a geom named "wall_*" (the floor / markers do not count).
@@ -24,6 +26,8 @@ pub fn main() !void {
     var sim = try core.Sim.init(mjb);
     defer sim.deinit();
     if (sim.autoKind() != core.AutoKind.maze) return error.NotAMaze;
+    if (!sim.setHardware(hw_options.realistic, hw_options.odometry)) return error.NoHardware;
+    std.debug.print("sensors: {s}, pose source: {s}\n", .{ if (hw_options.realistic) "REALISTIC" else "ideal", if (hw_options.odometry) "ODOMETRY" else "true pose" });
     const t = sim.autoTarget().?;
     std.debug.print("maze exit at ({d:.1},{d:.1}); ctrl every {d} steps\n", .{ t.x, t.y, sim.ctrl_every });
 

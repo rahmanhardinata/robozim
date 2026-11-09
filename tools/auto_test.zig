@@ -3,6 +3,8 @@
 const std = @import("std");
 const core = @import("core");
 
+const hw_options = @import("hw_options");
+
 const mjb = @embedFile("mobile_robot.mjb");
 
 const Run = struct { reached: u32, skipped: u32, t: f64, collided_ticks: u32 };
@@ -31,6 +33,8 @@ pub fn main() !void {
     var sim = try core.Sim.init(mjb);
     defer sim.deinit();
     if (sim.auto == null) return error.NoAutopilot;
+    if (!sim.setHardware(hw_options.realistic, hw_options.odometry)) return error.NoHardware;
+    std.debug.print("sensors: {s}, pose source: {s}\n", .{ if (hw_options.realistic) "REALISTIC (cone, noise, 1 cm, min range)" else "ideal", if (hw_options.odometry) "ODOMETRY (drifts)" else "true pose" });
     std.debug.print("patrol route: {d} points, ctrl every {d} steps\n", .{ sim.auto.?.nav.waypoint.patrol.len / 2, sim.ctrl_every });
 
     // 1. Patrol: two full laps of the 5-point route.
