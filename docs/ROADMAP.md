@@ -1,3 +1,5 @@
+> The agreed plan and the open decisions live in `docs/PLAN.md`. This file is the running status.
+
 # Roadmap / parked work
 
 ## Parked: RL / Python path (decided 2026-11-08: "RL nanti")
