@@ -10,7 +10,7 @@ export class Scene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x10131a);
+    this.scene.background = new THREE.Color(0x141c21);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.01, 200);
     this.camera.position.set(2.2, -2.6, 1.6);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -26,7 +26,18 @@ export class Scene {
     this.meshes = [];
     this.group = new THREE.Group();
     this.scene.add(this.group);
-    addEventListener('resize', () => this.resize());
+    this.selection = null;
+    this.selectionMaterial = new THREE.LineBasicMaterial({ color: 0x58e4cb });
+    const grid = new THREE.GridHelper(12, 12, 0x71858f, 0x4e606a);
+    grid.rotation.x = Math.PI / 2;
+    grid.position.z = 0.004;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.42;
+    grid.material.depthWrite = false;
+    this.scene.add(grid);
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(canvas);
     this.resize();
   }
 
@@ -36,14 +47,45 @@ export class Scene {
     this.controls.update();
   }
 
-  /** Floor point (z = 0) under a screen position, or null if the ray misses the floor. */
-  pickFloor(clientX, clientY) {
+  rayAt(clientX, clientY) {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     const ray = new THREE.Raycaster();
+    this.camera.updateMatrixWorld();
     ray.setFromCamera(ndc, this.camera);
+    return ray;
+  }
+
+  /** Floor point (z = 0) under a screen position, or null if the ray misses the floor. */
+  pickFloor(clientX, clientY) {
+    const ray = this.rayAt(clientX, clientY);
     const hit = new THREE.Vector3();
     return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit) ? { x: hit.x, y: hit.y } : null;
+  }
+
+  pickGeom(clientX, clientY) {
+    this.group.updateMatrixWorld(true);
+    const [hit] = this.rayAt(clientX, clientY).intersectObjects(this.group.children, false);
+    return hit?.object.userData.geomId ?? null;
+  }
+
+  selectGeom(id) {
+    const mesh = this.meshes[id];
+    if (this.selection?.parent === mesh) return;
+    if (this.selection) {
+      this.selection.removeFromParent();
+      this.selection.geometry.dispose();
+      this.selection = null;
+    }
+    if (!mesh) return;
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox;
+    const size = box.getSize(new THREE.Vector3()).multiplyScalar(1.045);
+    const bounds = new THREE.BoxGeometry(size.x, size.y, size.z);
+    this.selection = new THREE.LineSegments(new THREE.EdgesGeometry(bounds), this.selectionMaterial);
+    bounds.dispose();
+    box.getCenter(this.selection.position);
+    mesh.add(this.selection);
   }
 
   /** Ring on the floor marking the autopilot's current target. `target` = {x, y, kind} or null to hide. */
@@ -103,7 +145,8 @@ export class Scene {
 
   resize() {
     const c = this.renderer.domElement;
-    const w = c.clientWidth || innerWidth, h = c.clientHeight || innerHeight;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -111,6 +154,7 @@ export class Scene {
 
   /** (Re)build one mesh per MuJoCo geom. Returns the geom types that cannot be drawn yet. */
   build(sim) {
+    this.selectGeom(null);
     for (const m of this.meshes) if (m) { m.geometry.dispose(); m.material.dispose(); }
     this.group.clear();
     this.meshes = [];
@@ -148,13 +192,17 @@ export class Scene {
       }
       if (!geo) { this.meshes.push(null); continue; }
       const a = rgba[4 * i + 3];
+      const floor = type[i] === GEOM.PLANE;
+      const color = new THREE.Color(rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]);
+      if (floor) color.multiplyScalar(0.48);
       const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]),
+        color,
         roughness: 0.6, metalness: 0.05,
-        side: type[i] === GEOM.PLANE ? THREE.DoubleSide : THREE.FrontSide,
+        side: floor ? THREE.DoubleSide : THREE.FrontSide,
         transparent: a < 1, opacity: a,
       });
       const mesh = new THREE.Mesh(geo, mat);
+      mesh.userData.geomId = i;
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
       this.meshes.push(mesh);

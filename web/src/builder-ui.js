@@ -1,105 +1,214 @@
-// The "New project" panel: add shapes, edit their size / position / colour, build. Pure UI; the model text is
-// produced by builder.js and compiled by the dev server.
-import { SHAPES, newShape } from './builder.js';
+// Editor for project shapes. The compiler and 3D viewport consume snapshots of this draft.
+import { MIN_SHAPE_SIZE, SHAPES, newShape } from './builder.js';
 
 const STORE = 'simbot.project';
 
-function load() {
+function isShape(shape) {
+  if (!Object.hasOwn(SHAPES, shape?.type)) return false;
+  return Array.isArray(shape.dims) && shape.dims.length === SHAPES[shape.type].dims.length
+    && shape.dims.every(Number.isFinite) && [shape.x, shape.y, shape.z, shape.yaw].every(Number.isFinite)
+    && typeof shape.color === 'string' && /^#[0-9a-f]{6}$/i.test(shape.color) && typeof shape.dynamic === 'boolean';
+}
+
+function loadDraft() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE));
-    if (Array.isArray(saved) && saved.length && saved.every((s) => SHAPES[s.type])) return saved;
-  } catch { /* no storage, or not JSON: start fresh */ }
-  return null;
+    if (Array.isArray(saved) && saved.every(isShape)) {
+      return saved.map((shape) => ({ ...shape, dims: shape.dims.map((size) => Math.max(MIN_SHAPE_SIZE, size)) }));
+    }
+  } catch {
+    // Start with the sample scene when browser storage is blocked or the draft is unreadable.
+  }
+  return [newShape('box', 0), newShape('sphere', 1)];
 }
 
-function save(shapes) {
-  try { localStorage.setItem(STORE, JSON.stringify(shapes)); } catch { /* private window: fine */ }
-}
-
-function num(label, value, step, onChange, min) {
+function numericField(label, values, key, step, onChange, min) {
   const wrap = document.createElement('label');
   wrap.className = 'num';
-  const span = document.createElement('span');
-  span.textContent = label;
+  const title = document.createElement('span');
+  title.textContent = label;
   const input = document.createElement('input');
   input.type = 'number';
   input.step = step;
   if (min !== undefined) input.min = min;
-  input.value = value;
-  input.onchange = () => onChange(Number(input.value));
-  wrap.append(span, input);
+  input.value = values[key];
+  input.onchange = () => {
+    const value = input.valueAsNumber;
+    if (!Number.isFinite(value) || input.validity.rangeUnderflow) {
+      input.value = values[key];
+      return;
+    }
+    if (value === values[key]) return;
+    values[key] = value;
+    onChange();
+  };
+  wrap.append(title, input);
   return wrap;
 }
 
-/**
- * @param {HTMLElement} root  the panel (it must contain #shapebar, #shapes, #build, #clear, #buildmsg)
- * @param {{onBuild: () => void}} hooks
- * @returns {{shapes: () => object[]}}
- */
-export function mountBuilder(root, { onBuild }) {
-  let shapes = load() ?? [newShape('box', 0), newShape('sphere', 1)];
-  const list = root.querySelector('#shapes');
+function propertyGroup(label, ...fields) {
+  const group = document.createElement('fieldset');
+  group.className = 'property-group';
+  const legend = document.createElement('legend');
+  legend.textContent = label;
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  grid.append(...fields);
+  group.append(legend, grid);
+  return group;
+}
+
+export function mountBuilder(root, list, { onBuild, onSelect }) {
+  const shapes = loadDraft();
+  let selected = shapes[0] ?? null;
+  let revision = 0;
+  const buttons = new Map();
+  const properties = root.querySelector('#shape-properties');
   const msg = root.querySelector('#buildmsg');
-  const dirty = () => { msg.textContent = 'Edited: press "Build & run" to apply.'; save(shapes); };
+  const storageWarning = root.querySelector('#draft-storage');
+  const clear = root.querySelector('#clear');
 
-  function render() {
+  function saveDraft() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify(shapes));
+      storageWarning.hidden = true;
+    } catch {
+      storageWarning.hidden = false;
+    }
+  }
+
+  function markEdited() {
+    revision++;
+    setMessage('Draf berubah. Tekan Terapkan adegan untuk memperbarui viewport.');
+    saveDraft();
+  }
+
+  function setMessage(text) {
+    msg.textContent = text;
+  }
+
+  function shapeLabel(shape, index) {
+    return SHAPES[shape.type].label + ' ' + (index + 1);
+  }
+
+  function renderList() {
     list.replaceChildren();
-    shapes.forEach((s, i) => {
-      const card = document.createElement('div');
-      card.className = 'shape';
-
-      const head = document.createElement('div');
-      head.className = 'shead';
-      const color = document.createElement('input');
-      color.type = 'color';
-      color.value = s.color;
-      color.title = 'Colour';
-      color.oninput = () => { s.color = color.value; dirty(); };
-      const title = document.createElement('strong');
-      title.textContent = `${SHAPES[s.type].label} ${i + 1}`;
-      const fixed = document.createElement('label');
-      fixed.className = 'fixed';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = !s.dynamic;
-      cb.onchange = () => { s.dynamic = !cb.checked; dirty(); };
-      fixed.append(cb, ' fixed');
-      fixed.title = 'Fixed shapes stay put (walls, tables, ramps); the others fall and can be pushed';
-      const del = document.createElement('button');
-      del.textContent = '×';
-      del.title = 'Delete';
-      del.onclick = () => { shapes.splice(i, 1); dirty(); render(); };
-      head.append(color, title, fixed, del);
-
-      const dims = document.createElement('div');
-      dims.className = 'grid';
-      SHAPES[s.type].dims.forEach(([label], k) => dims.append(num(label, s.dims[k], 0.01, (v) => { s.dims[k] = v; dirty(); }, 0.01)));
-
-      const place = document.createElement('div');
-      place.className = 'grid';
-      place.append(
-        num('x', s.x, 0.05, (v) => { s.x = v; dirty(); }),
-        num('y', s.y, 0.05, (v) => { s.y = v; dirty(); }),
-        num('z', s.z, 0.05, (v) => { s.z = v; dirty(); }),
-        num('turn°', s.yaw, 15, (v) => { s.yaw = v; dirty(); }),
-      );
-
-      card.append(head, dims, place);
-      list.append(card);
+    buttons.clear();
+    shapes.forEach((shape, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'object-button';
+      button.textContent = shapeLabel(shape, index);
+      button.onclick = () => select(shape);
+      buttons.set(shape, button);
+      list.append(button);
     });
-    if (!shapes.length) list.textContent = 'No shapes yet. Add one above.';
+    clear.disabled = shapes.length === 0;
+  }
+
+  function renderSelection() {
+    for (const [shape, button] of buttons) {
+      button.setAttribute('aria-pressed', String(shape === selected));
+    }
+    properties.replaceChildren();
+    if (!selected) {
+      const hint = document.createElement('p');
+      hint.className = 'help';
+      hint.textContent = shapes.length ? 'Pilih objek di daftar atau di viewport.' : 'Tambahkan bentuk untuk mulai merakit.';
+      properties.append(hint);
+      return;
+    }
+    const shape = selected;
+    const index = shapes.indexOf(shape);
+    const card = document.createElement('div');
+    card.className = 'shape';
+    const head = document.createElement('div');
+    head.className = 'shead';
+    const title = document.createElement('h3');
+    title.textContent = shapeLabel(shape, index);
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.value = shape.color;
+    color.setAttribute('aria-label', 'Warna');
+    color.oninput = () => { shape.color = color.value; markEdited(); };
+    const fixed = document.createElement('label');
+    fixed.className = 'fixed';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = !shape.dynamic;
+    checkbox.onchange = () => { shape.dynamic = !checkbox.checked; markEdited(); };
+    fixed.append(checkbox, ' Statis');
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Hapus ' + title.textContent);
+    remove.onclick = () => {
+      shapes.splice(index, 1);
+      commitList(shapes[index] ?? shapes.at(-1) ?? null);
+      if (selected) buttons.get(selected).focus();
+      else bar.firstElementChild.focus();
+    };
+    head.append(title, color, fixed, remove);
+    const dimensions = SHAPES[shape.type].dims.map(([label], i) =>
+      numericField(label, shape.dims, i, 0.01, markEdited, MIN_SHAPE_SIZE));
+    const position = ['x', 'y', 'z'].map((axis) => numericField(axis.toUpperCase(), shape, axis, 0.05, markEdited));
+    card.append(
+      head,
+      propertyGroup('Ukuran (m)', ...dimensions),
+      propertyGroup('Posisi (m)', ...position),
+      propertyGroup('Rotasi', numericField('Z (°)', shape, 'yaw', 15, markEdited)),
+    );
+    properties.append(card);
+  }
+
+  function select(shape) {
+    if (shape !== null && !buttons.has(shape)) return;
+    if (shape === selected) return;
+    selected = shape;
+    renderSelection();
+    onSelect(selected);
+  }
+
+  function commitList(nextSelection) {
+    selected = nextSelection;
+    markEdited();
+    renderList();
+    renderSelection();
+    onSelect(selected);
   }
 
   const bar = root.querySelector('#shapebar');
-  for (const [type, def] of Object.entries(SHAPES)) {
-    const b = document.createElement('button');
-    b.textContent = `+ ${def.label}`;
-    b.onclick = () => { shapes.push(newShape(type, shapes.length)); dirty(); render(); };
-    bar.append(b);
+  for (const [type, { label }] of Object.entries(SHAPES)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = '+ ' + label;
+    button.onclick = () => {
+      const shape = newShape(type, shapes.length);
+      shapes.push(shape);
+      commitList(shape);
+    };
+    bar.append(button);
   }
-  root.querySelector('#build').onclick = () => { msg.textContent = ''; save(shapes); onBuild(); };
-  root.querySelector('#clear').onclick = () => { shapes = []; dirty(); render(); };
 
-  render();
-  return { shapes: () => shapes, setMessage: (t) => { msg.textContent = t; } };
+  root.querySelector('#build').onclick = () => { saveDraft(); onBuild(); };
+  clear.onclick = () => {
+    shapes.length = 0;
+    commitList(null);
+    bar.firstElementChild.focus();
+  };
+
+  renderList();
+  renderSelection();
+  return {
+    get selected() { return selected; },
+    select,
+    setMessage,
+    snapshot: () => ({ shapes: [...shapes], revision }),
+    didApply(snapshot) {
+      setMessage(snapshot.revision === revision
+        ? 'Adegan diterapkan.'
+        : 'Versi sebelumnya diterapkan. Tekan Terapkan adegan untuk memperbarui draf terbaru.');
+    },
+  };
 }

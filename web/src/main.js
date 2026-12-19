@@ -1,62 +1,93 @@
 import { Simbot } from './simbot.js';
 import { Scene } from './scene.js';
-import { toMjcf, compile } from './builder.js';
+import { toMjcf, compile, shapeGeomName } from './builder.js';
 import { mountBuilder } from './builder-ui.js';
+import { mountLogic } from './logic-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg, isErr = false) => { $('status').textContent = msg; $('status').className = isErr ? 'err' : ''; };
 
-const PROJECT = '__project__';   // not a file: built from the shapes in the "New project" panel
-
-// view: camera position + look-at target for this model
-const MODELS = [
-  ['mobile_robot', 'Mobile robot (arena)', { position: [0, -8.5, 6.5], target: [0, 0, 0] }],
-  [PROJECT, 'New project (add your own shapes)', { position: [1.8, -2.1, 1.5], target: [0, 0, 0.2] }],
-  ['maze', 'Maze (8 ultrasonic sensors)', { position: [0, -1.5, 9.5], target: [0, 0, 0] }],
-  ['arm', '3-DOF arm + gripper (pick up the box)', { position: [1.5, -1.4, 1.0], target: [0.4, 0.1, 0.35] }],
-  ['playground', 'Playground (box, sphere, capsule, cylinder)', { position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] }],
-  ['falling_box', 'Falling box', { position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] }],
-];
+const PROJECT = '__project__';
+const DEFAULT_MODEL = 'mobile_robot';
+const MODELS = {
+  mobile_robot: { label: 'Robot arena', position: [0.96, -1.25, 0.88], target: [0.14, -0.03, 0.08] },
+  maze: { label: 'Robot labirin', position: [0, -1.5, 9.5], target: [0, 0, 0] },
+  arm: { label: 'Lengan 3-DOF', position: [1.5, -1.4, 1.0], target: [0.4, 0.1, 0.35] },
+  playground: { label: 'Arena bentuk', position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] },
+  falling_box: { label: 'Kotak jatuh', position: [2.2, -2.6, 1.6], target: [0, 0, 0.5] },
+  [PROJECT]: { label: 'Proyek baru', position: [1.8, -2.1, 1.5], target: [0, 0, 0.2] },
+};
+const WORKSPACES = { build: 'Properti adegan', logic: 'Logika robot', simulation: 'Simulasi' };
 
 // Ultrasonic ring, counter-clockwise from the front. The arena robot has the first, second and last
 // ones (front, +45, -45); the maze robot has all 8. Names come from the model XML files.
 const RING = [
-  { sensor: 'range_front', site: 'site_front', label: 'Front 0°' },
-  { sensor: 'range_left', site: 'site_left', label: 'Left 45°' },
-  { sensor: 'range_left90', site: 'site_left90', label: 'Left 90°' },
-  { sensor: 'range_rear_left', site: 'site_rear_left', label: 'Rear-left 135°' },
-  { sensor: 'range_rear', site: 'site_rear', label: 'Rear 180°' },
-  { sensor: 'range_rear_right', site: 'site_rear_right', label: 'Rear-right 225°' },
-  { sensor: 'range_right90', site: 'site_right90', label: 'Right 270°' },
-  { sensor: 'range_right', site: 'site_right', label: 'Right 315°' },
+  { sensor: 'range_front', site: 'site_front', label: 'Depan 0°' },
+  { sensor: 'range_left', site: 'site_left', label: 'Kiri 45°' },
+  { sensor: 'range_left90', site: 'site_left90', label: 'Kiri 90°' },
+  { sensor: 'range_rear_left', site: 'site_rear_left', label: 'Kiri 135°' },
+  { sensor: 'range_rear', site: 'site_rear', label: 'Belakang' },
+  { sensor: 'range_rear_right', site: 'site_rear_right', label: 'Kanan 225°' },
+  { sensor: 'range_right90', site: 'site_right90', label: 'Kanan 270°' },
+  { sensor: 'range_right', site: 'site_right', label: 'Kanan 315°' },
 ];
 const REQUIRED = new Set(['range_front', 'range_left', 'range_right']);   // a drivable robot has at least these
 const V_MAX = 0.6, W_MAX = 1.8;   // teleop speeds: m/s and rad/s
 
 let sim, scene, playing = true, speed = 1, last = 0, acc = 0;
 let builder = null;               // the New project panel (mounted once)
+let logicEditor;
+let workspace = 'simulation';
+let selectedModel = DEFAULT_MODEL;
+let modelRequest = 0;
 let lastModel = null;
+const modelButtons = new Map();
+const projectGeoms = new Map();
 let robot = null;                 // null when the loaded model has no drivable robot
 let actuators = [];               // slider rows for models that have actuators but no drivable robot (the arm)
-let mode = 'manual';              // 'manual' (keyboard) | 'auto' (core/src/autopilot.zig)
+let mode = 'manual';
 const keys = new Set();
 const ARENA_LIMIT = 4.3;          // ignore clicks outside the walls (+-4.5 m)
 
 async function loadModel(name) {
-  const entry = MODELS.find((m) => m[0] === name);
-  $('builder').hidden = name !== PROJECT;
-  let bytes;
-  if (name === PROJECT) {
-    bytes = await compile(toMjcf(builder.shapes()));          // compiled by the dev server (tools/serve.py)
-  } else {
-    const res = await fetch(`./public/models/${name}.mjb`);
-    if (!res.ok) throw new Error(`models/${name}.mjb: HTTP ${res.status} (did you run "zig build web"?)`);
-    bytes = new Uint8Array(await res.arrayBuffer());
+  const request = ++modelRequest;
+  const { label } = MODELS[name];
+  const draft = name === PROJECT ? builder.snapshot() : null;
+  refreshWorkspaceUi();
+  status(`Memuat ${label}…`);
+  if (draft) builder.setMessage('Menyiapkan adegan…');
+
+  try {
+    const bytes = draft ? await compile(toMjcf(draft.shapes)) : await fetchModel(name);
+    if (request !== modelRequest) return;
+    sim.load(bytes);
+  } catch (e) {
+    if (request !== modelRequest) return;
+    status(lastModel === null ? e.message : `${e.message} Adegan aktif: ${MODELS[lastModel].label}.`, true);
+    if (draft) builder.setMessage(e.message);
+    else if (lastModel !== null) {
+      selectedModel = lastModel;
+      workspace = lastModel === PROJECT ? 'build' : 'simulation';
+    }
+    refreshWorkspaceUi();
+    return;
   }
-  sim.load(bytes);
+
   const unsupported = scene.build(sim);
-  if (name !== lastModel) scene.setView(entry[2].position, entry[2].target);   // keep the camera while rebuilding a project
+  projectGeoms.clear();
+  if (draft) {
+    draft.shapes.forEach((shape, index) => {
+      const geom = sim.findGeom(shapeGeomName(index));
+      if (geom >= 0) projectGeoms.set(geom, shape);
+    });
+    builder.didApply(draft);
+  }
+  const changedModel = name !== lastModel;
   lastModel = name;
+  if (changedModel) resetCamera();
+  $('scene-title').textContent = label;
+  $('reset-camera').disabled = false;
+  $('overview-camera').hidden = name !== DEFAULT_MODEL;
   acc = 0;
 
   // Is there a robot? (a sensor + site per entry, and a drive; pose is read from body "base")
@@ -68,16 +99,82 @@ async function loadModel(name) {
   $('hud').hidden = !robot;
   if (robot) buildHud();
   buildActuatorPanel();
-  mode = 'manual';                 // a freshly loaded model starts under keyboard control
   $('hw-realistic').checked = false;      // a fresh model starts with ideal sensors and the true pose
   $('hw-odom').checked = false;
   if (robot) sim.setHardware(false, false);
-  scene.setGoal(null);
-  refreshModeUi();
+  activateMode('manual');
+  refreshWorkspaceUi();
 
   status(unsupported.length
-    ? `loaded ${name}; geom types not drawn yet: ${unsupported.join(', ')}`
-    : `loaded ${name} (${sim.ngeom} geoms, ${robot ? robot.sensors.length + ' sensors, ' : ''}dt=${sim.timestep}s)` + (robot ? ' — drive with WASD / arrow keys' : ''));
+    ? `${label} dimuat. Geometri yang belum bisa ditampilkan: ${unsupported.join(', ')}.`
+    : `${label} siap · ${sim.ngeom} geometri${robot ? ` · ${robot.sensors.length} sensor` : ''}`);
+}
+
+async function fetchModel(name) {
+  const res = await fetch(`./public/models/${name}.mjb`);
+  if (!res.ok) throw new Error(`models/${name}.mjb: HTTP ${res.status} (did you run "zig build web"?)`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+function refreshWorkspaceUi() {
+  const canEditLogic = selectedModel === lastModel && sim.supportsLogic;
+  const editingLogic = workspace === 'logic';
+  $('tab-logic').disabled = !canEditLogic;
+  for (const [id, button] of modelButtons) {
+    button.setAttribute('aria-current', String(id === selectedModel));
+  }
+  for (const id of Object.keys(WORKSPACES)) {
+    $(`tab-${id}`).setAttribute('aria-pressed', String(id === workspace));
+  }
+  $('inspector-title').textContent = WORKSPACES[workspace];
+  $('scene-heading').textContent = editingLogic ? 'Blok logika' : 'Adegan';
+  $('model-list').hidden = editingLogic;
+  $('logic-library').hidden = !editingLogic;
+  $('scene-viewport').hidden = editingLogic;
+  $('logic-workspace').hidden = !editingLogic;
+  $('builder').hidden = workspace !== 'build';
+  $('project-objects').hidden = workspace !== 'build';
+  $('logic').hidden = !editingLogic;
+  $('simulation').hidden = workspace !== 'simulation';
+  $('controls').hidden = !robot || workspace === 'build';
+  highlightProjectShape(builder.selected);
+  if (editingLogic) logicEditor.show();
+}
+
+function highlightProjectShape(shape) {
+  if (workspace === 'build' && lastModel === PROJECT && shape) {
+    for (const [geom, projectShape] of projectGeoms) {
+      if (projectShape === shape) {
+        scene.selectGeom(geom);
+        return;
+      }
+    }
+  }
+  scene.selectGeom(null);
+}
+
+function selectModel(name) {
+  if (name === selectedModel && name === lastModel) {
+    if (name === PROJECT) setWorkspace('build');
+    return;
+  }
+  selectedModel = name;
+  workspace = name === PROJECT ? 'build' : 'simulation';
+  loadModel(name).catch((error) => status(error.message, true));
+}
+
+function setWorkspace(next) {
+  if (next === 'build' && selectedModel !== PROJECT) {
+    selectModel(PROJECT);
+    return;
+  }
+  workspace = next;
+  refreshWorkspaceUi();
+}
+
+function resetCamera() {
+  const { position, target } = MODELS[lastModel];
+  scene.setView(position, target);
 }
 
 function buildHud() {
@@ -132,8 +229,10 @@ function refreshModeUi() {
   const can = !!robot && sim.autoState !== null;      // autopilot needs the 3 sensors + drive
   for (const m of ['manual', 'auto']) $(`mode-${m}`).setAttribute('aria-pressed', String(mode === m));
   $('mode-auto').disabled = !can;
+  $('tab-logic').toggleAttribute('data-running', mode === 'logic');
   $('auto').hidden = !(robot && mode === 'auto');
-  $('help-manual').hidden = mode === 'auto';
+  $('help-manual').hidden = mode !== 'manual';
+  $('cmd').textContent = mode === 'logic' ? 'Logika mengendalikan robot' : '';
   const maze = sim.autoKind === 1;
   $('help-auto').hidden = mode !== 'auto' || maze;
   $('help-maze').hidden = mode !== 'auto' || !maze;
@@ -142,14 +241,32 @@ function refreshModeUi() {
 
 function setControlMode(m) {
   if (!robot || m === mode) return;
-  if (!sim.setMode(m)) { status('this model has no autopilot', true); return; }
-  mode = m;
+  if (!sim.setMode(m)) { status('Autopilot tidak tersedia untuk adegan ini.', true); return; }
   if (m === 'auto') mazeStart = sim.time;
+  activateMode(m);
+  status(m === 'auto'
+    ? (sim.autoKind === 1 ? 'Auto aktif · Menyusuri labirin' : 'Auto aktif · Klik lantai untuk menentukan tujuan')
+    : 'Manual aktif · Gunakan WASD atau tombol panah');
+}
+
+function activateMode(next) {
+  mode = next;
   keys.clear();
   refreshModeUi();
-  status(m === 'auto'
-    ? (sim.autoKind === 1 ? 'auto: solving the maze with the left-hand rule' : 'auto: patrolling; click the floor to send the robot somewhere')
-    : 'manual: drive with WASD / arrow keys');
+}
+
+function runLogic(threshold, near, clear) {
+  if (!sim.runLogic(threshold, near, clear)) return false;
+  activateMode('logic');
+  setPlaying(true);
+  status('Logika aktif. Pilih Manual untuk mengambil alih.');
+  return true;
+}
+
+function setPlaying(value) {
+  playing = value;
+  $('play-label').textContent = playing ? 'Jeda' : 'Jalankan';
+  $('play').toggleAttribute('data-playing', playing);
 }
 
 /** Teleop command from the held keys: [v, omega]. */
@@ -183,15 +300,15 @@ function updateRobotView() {
   if (o) {
     const off = Math.hypot(o.x - p.x, o.y - p.y);
     const dyaw = Math.abs(Math.atan2(Math.sin(o.yaw - p.yaw), Math.cos(o.yaw - p.yaw))) * 180 / Math.PI;
-    $('odomerr').textContent = `odometry is off by ${off.toFixed(2)} m, ${dyaw.toFixed(0)}°`;
+    $('odomerr').textContent = `Selisih odometri ${off.toFixed(2)} m, ${dyaw.toFixed(0)}°`;
   }
   $('pose').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  yaw ${(p.yaw * 180 / Math.PI).toFixed(0)}°`;
 }
 
 const STATE_LABEL = {
-  goto: 'Heading to target', avoid: 'Avoiding obstacle', backup: 'Backing up', arrived: 'Arrived',
-  look: 'Reading the walls', turn_left: 'Turning left', turn_right: 'Turning right',
-  turn_around: 'Dead end: turning around', drive: 'Driving one cell', solved: 'Solved!',
+  goto: 'Menuju tujuan', avoid: 'Menghindari halangan', backup: 'Mundur', arrived: 'Tiba',
+  look: 'Membaca dinding', turn_left: 'Belok kiri', turn_right: 'Belok kanan',
+  turn_around: 'Putar balik', drive: 'Maju satu petak', solved: 'Labirin selesai',
 };
 let mazeStart = 0;   // simulated time when auto mode was switched on (for the elapsed-time readout)
 
@@ -201,12 +318,11 @@ function updateAutoView() {
   $('autostate').dataset.state = st;
   if (sim.autoKind === 1) {                              // maze solver
     const done = sim.solvedAt;
-    $('autotarget').textContent = t ? `Exit at (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : '';
-    $('autocount').textContent = done !== null ? `Solved in ${(done - mazeStart).toFixed(0)} s, ${sim.turns} turns`
-      : `${(sim.time - mazeStart).toFixed(0)} s, ${sim.turns} turns`;
+    $('autotarget').textContent = t ? `Pintu keluar (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : '';
+    $('autocount').textContent = `${((done ?? sim.time) - mazeStart).toFixed(0)} s · ${sim.turns} belokan`;
   } else {
-    $('autotarget').textContent = t ? `${t.kind === 'click' ? 'Clicked goal' : 'Patrol point'}  (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : 'no target';
-    $('autocount').textContent = `reached ${sim.reached}` + (sim.skipped ? `   gave up on ${sim.skipped}` : '');
+    $('autotarget').textContent = t ? `${t.kind === 'click' ? 'Tujuan pilihan' : 'Titik patroli'} (${t.x.toFixed(1)}, ${t.y.toFixed(1)})` : '';
+    $('autocount').textContent = `Tercapai ${sim.reached}` + (sim.skipped ? ` · Dilewati ${sim.skipped}` : '');
   }
   scene.setGoal(t);
   $('cmd').textContent = '';
@@ -216,7 +332,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - last) / 1000, 0.1);   // clamp after tab switches
   last = now;
-  if (robot && mode === 'manual') {         // in auto mode the core drives; the host must stay out
+  if (robot && mode === 'manual') {
     const [v, w] = teleop();
     sim.drive(v, w);
     $('cmd').textContent = `v ${v.toFixed(1)} m/s   ω ${w.toFixed(1)} rad/s`;
@@ -226,10 +342,14 @@ function frame(now) {
     const n = Math.floor(acc / sim.timestep);
     if (n > 0) { sim.step(n); acc -= n * sim.timestep; }
   }
-  scene.sync(sim);
   if (robot) updateRobotView();
   updateActuatorPanel();
-  scene.render();
+  if (workspace === 'logic') {
+    logicEditor.update(mode === 'logic', mode === 'logic' ? sim.logicStatus() : null, sim.time);
+  } else {
+    scene.sync(sim);
+    scene.render();
+  }
   $('time').textContent = `t = ${sim.time.toFixed(2)} s`;
 }
 
@@ -237,15 +357,34 @@ const DRIVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowle
 
 async function main() {
   scene = new Scene($('view'));
-  status('loading simbot.wasm…');
   sim = await Simbot.create('./public/simbot.wasm');
 
-  builder = mountBuilder($('builder'), { onBuild: () => loadModel(PROJECT).then(() => builder.setMessage('Built.')).catch((e) => { status(e.message, true); builder.setMessage(e.message); }) });
-  const sel = $('model');
-  for (const [id, label] of MODELS) sel.add(new Option(label, id));
-  sel.onchange = () => { sel.blur(); loadModel(sel.value).catch((e) => status(e.message, true)); };
-  $('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; };
-  $('reset').onclick = () => { sim.reset(); acc = 0; for (const r of actuators) r.slider.value = sim.ctrl()[r.i]; };
+  const showLoadError = (error) => status(error.message, true);
+  builder = mountBuilder($('builder'), $('object-list'), {
+    onBuild: () => loadModel(PROJECT).catch(showLoadError),
+    onSelect: highlightProjectShape,
+  });
+  logicEditor = mountLogic($('logic'), $('logic-workspace'), $('logic-library'), { onRun: runLogic });
+  for (const [id, { label }] of Object.entries(MODELS)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'model-button';
+    button.textContent = label;
+    button.onclick = () => selectModel(id);
+    modelButtons.set(id, button);
+    $('model-list').append(button);
+  }
+  for (const id of Object.keys(WORKSPACES)) $(`tab-${id}`).onclick = () => setWorkspace(id);
+  $('reset-camera').onclick = resetCamera;
+  $('overview-camera').onclick = () => scene.setView([0, -8.5, 6.5], [0, 0, 0]);
+  $('play').onclick = () => setPlaying(!playing);
+  $('reset').onclick = () => {
+    sim.reset();
+    acc = 0;
+    mazeStart = 0;
+    const ctrl = sim.ctrl();
+    for (const row of actuators) row.slider.value = ctrl[row.i];
+  };
   $('speed').oninput = (e) => { speed = Number(e.target.value); $('speedv').textContent = `${speed}×`; };
 
   const applyHardware = () => sim.setHardware($('hw-realistic').checked, $('hw-odom').checked);
@@ -254,34 +393,44 @@ async function main() {
   $('mode-manual').onclick = () => setControlMode('manual');
   $('mode-auto').onclick = () => setControlMode('auto');
 
-  // Click-to-goal: a press-and-release that barely moved (a drag orbits the camera instead).
+  // A short primary click selects a shape or sends an autopilot goal. A drag orbits the camera.
   const canvas = $('view');
   let down = null;
-  canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.isPrimary && e.button === 0) down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+  });
+  canvas.addEventListener('pointercancel', (e) => { if (down?.id === e.pointerId) down = null; });
   canvas.addEventListener('pointerup', (e) => {
-    const d = down; down = null;
-    if (!d || mode !== 'auto' || !robot || sim.autoKind !== 0) return;     // click-to-goal: waypoint autopilot only
+    if (down?.id !== e.pointerId) return;
+    const d = down;
+    down = null;
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5 || performance.now() - d.t > 500) return;
+    if (workspace === 'build' && lastModel === PROJECT) {
+      builder.select(projectGeoms.get(scene.pickGeom(e.clientX, e.clientY)) ?? null);
+      return;
+    }
+    if (mode !== 'auto' || !robot || sim.autoKind !== 0) return;
     const p = scene.pickFloor(e.clientX, e.clientY);
     if (!p || Math.abs(p.x) > ARENA_LIMIT || Math.abs(p.y) > ARENA_LIMIT) return;
     sim.goto(p.x, p.y);
   });
 
   addEventListener('keydown', (e) => {
-    if (e.key.toLowerCase() === 'm' && !(e.target instanceof HTMLSelectElement) && !e.repeat) {
-      setControlMode(mode === 'auto' ? 'manual' : 'auto');
+    if (e.target instanceof Element && e.target.closest('input, select, textarea, [contenteditable]')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'm' && !e.repeat) {
+      setControlMode(mode === 'manual' ? 'auto' : 'manual');
       return;
     }
-    const k = e.key.toLowerCase();
-    if (mode === 'auto' || !DRIVE_KEYS.has(k) || e.target instanceof HTMLSelectElement) return;
+    if (mode !== 'manual' || !DRIVE_KEYS.has(k)) return;
     keys.add(k);
     e.preventDefault();                                  // stop arrows from scrolling / changing the select
   });
   addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
   addEventListener('blur', () => keys.clear());          // don't keep driving after the tab loses focus
 
-  await loadModel(MODELS[0][0]);
   requestAnimationFrame((t) => { last = t; frame(t); });
+  await loadModel(DEFAULT_MODEL);
 }
 
 main().catch((e) => { console.error(e); status(String(e.message ?? e), true); });

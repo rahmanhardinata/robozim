@@ -2,7 +2,7 @@
 //! build export exactly these functions.
 //!
 //! Pointers returned by `simbot_*_ptr` point into the module's linear memory and
-//! stay valid until the next `simbot_load`. Arrays are flat, row-major:
+//! stay valid until the next successful `simbot_load`. Arrays are flat, row-major:
 //!   geom_type  : i32  [ngeom]
 //!   geom_size  : f64  [ngeom*3]   (model, constant)
 //!   geom_rgba  : f32  [ngeom*4]   (model, constant)
@@ -28,10 +28,11 @@ export fn simbot_free(p: ?[*]u8, n: usize) void {
     if (p) |ptr| gpa.free(ptr[0..n]);
 }
 
-/// Load a model from MJB bytes. Returns 0 on success, -1 on failure.
+/// Load a model from MJB bytes. Returns 0 on success, -1 on failure and retains the current model.
 export fn simbot_load(mjb: [*]const u8, len: usize) c_int {
+    const next = Sim.init(mjb[0..len]) catch return -1;
     if (sim) |*s| s.deinit();
-    sim = Sim.init(mjb[0..len]) catch return -1;
+    sim = next;
     return 0;
 }
 
@@ -53,6 +54,13 @@ export fn simbot_timestep() f64 {
 
 export fn simbot_ngeom() i32 {
     return if (sim) |s| @intCast(s.model.*.ngeom) else 0;
+}
+
+/// Geometry ID for a name, or -1 if absent.
+export fn simbot_find_geom(name: [*:0]const u8) i32 {
+    const s = sim orelse return -1;
+    const id = core.mj.nameToId(s.model, core.mj.c.mjOBJ_GEOM, std.mem.span(name)) orelse return -1;
+    return @intCast(id);
 }
 
 export fn simbot_geom_type_ptr() ?[*]const c_int {
@@ -78,10 +86,11 @@ export fn simbot_geom_xmat_ptr() ?[*]const f64 {
 // --- control, pose, sensors (robot-agnostic where possible) ---------------------------
 
 /// Differential drive: body speed `v` (m/s forward) and yaw rate `omega` (rad/s, CCW).
-/// Returns 0, or -1 if no model is loaded or the model has no differential drive.
+/// Returns 0, or -1 if host drive is unavailable (including while the visual graph controls it).
 export fn simbot_drive(v: f64, omega: f64) c_int {
-    if (sim) |*s| return if (s.driveDiff(v, omega)) 0 else -1;
-    return -1;
+    const s = if (sim) |*current| current else return -1;
+    if (s.mode == .logic) return -1;
+    return if (s.driveDiff(v, omega)) 0 else -1;
 }
 
 /// Writes x (m), y (m), yaw (rad) of the body named "base" to out[0..3]. 0 ok, -1 if unavailable.
@@ -136,15 +145,10 @@ export fn simbot_numeric(name: [*:0]const u8, fallback: f64) f64 {
 
 // --- autopilot (see core/src/autopilot.zig) ---------------------------------------------
 
-/// Who drives: 0 = the host (simbot_drive), 1 = the built-in autopilot. 0 ok, -1 if the model
-/// cannot be autonomous (needs a differential drive, a "base" body and the three range sensors).
+/// Who drives: 0 host, 1 built-in autopilot, 2 configured visual graph. 0 ok, -1 if unavailable.
 export fn simbot_set_mode(mode: i32) c_int {
     const s = &(sim orelse return -1);
-    const m: core.Mode = switch (mode) {
-        0 => .manual,
-        1 => .auto,
-        else => return -1,
-    };
+    const m = std.enums.fromInt(core.Mode, mode) orelse return -1;
     return if (s.setMode(m)) 0 else -1;
 }
 
@@ -211,6 +215,31 @@ export fn simbot_solved_at() f64 {
     return s.solvedAt() orelse -1;
 }
 
+// --- visual logic ------------------------------------------------------------------------
+
+export fn simbot_supports_logic() c_int {
+    const s = sim orelse return 0;
+    return @intFromBool(s.supportsLogic());
+}
+
+/// Install the graph and give it control. Threshold in metres; actions: 0 forward, 1 left,
+/// 2 right, 3 stop. Returns -1 for an invalid graph or unsupported model.
+export fn simbot_run_logic(threshold: f64, near_action: i32, clear_action: i32) c_int {
+    const s = if (sim) |*current| current else return -1;
+    const near = std.enums.fromInt(core.logic.Action, near_action) orelse return -1;
+    const clear = std.enums.fromInt(core.logic.Action, clear_action) orelse return -1;
+    const graph = core.logic.Graph.init(threshold, near, clear) orelse return -1;
+    return if (s.runLogic(graph)) 0 else -1;
+}
+
+/// Write the evaluated distance in metres and return the branch (0 near, 1 clear), or -1 before a tick.
+export fn simbot_logic_status(distance: *f64) c_int {
+    const s = sim orelse return -1;
+    const decision = s.logic_decision orelse return -1;
+    distance.* = decision.distance;
+    return @backingInt(decision.branch);
+}
+
 // --- virtual hardware (core/src/hardware.zig) ---------------------------------------------
 
 /// `realistic`: 0 = ideal sensors, 1 = HC-SR04-like (cone, noise, 1 cm steps, min range).
@@ -253,9 +282,10 @@ export fn simbot_odom(out: [*]f64) c_int {
     return 0;
 }
 
-/// Arduino-style motor command: duty -255..255 for each wheel. 0 ok, -1 if there is no drive.
+/// Arduino-style motor command: duty -255..255 per wheel. 0 ok, -1 if host drive is unavailable.
 export fn simbot_set_pwm(left: i32, right: i32) c_int {
     const s = &(sim orelse return -1);
+    if (s.mode == .logic) return -1;
     return if (s.setPwm(left, right)) 0 else -1;
 }
 

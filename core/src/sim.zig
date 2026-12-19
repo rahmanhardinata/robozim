@@ -7,17 +7,18 @@ const sensors = @import("sensors.zig");
 const autopilot = @import("autopilot.zig");
 const wallfollow = @import("wallfollow.zig");
 const hardware = @import("hardware.zig");
+const logic = @import("logic.zig");
 const Motor = @import("actuators.zig").Motor;
 
 pub const Pose2D = struct { x: f64, y: f64, yaw: f64 };
 
-/// Who drives the robot: the host (keyboard / script calling `driveDiff`) or the built-in autopilot.
-pub const Mode = enum(i32) { manual = 0, auto = 1 };
+/// Who drives the robot: the host, the built-in autopilot, or the visual graph.
+pub const Mode = enum(i32) { manual = 0, auto = 1, logic = 2 };
 
 /// Which built-in autopilot a model asks for (`<numeric name="autopilot_kind">`, default 0).
 pub const AutoKind = enum(i32) { waypoint = 0, maze = 1 };
 
-/// Autopilot control rate: 20 Hz of simulated time, independent of frame rate (deterministic).
+/// Control rate: 20 Hz of simulated time, independent of frame rate.
 const control_period_s = 0.05;
 
 pub const Nav = union(enum) {
@@ -64,7 +65,9 @@ pub const Sim = struct {
     /// The autopilot navigates by odometry (an estimate that drifts) instead of the simulator's true pose.
     use_odometry: bool = false,
     mode: Mode = .manual,
-    /// Physics steps since reset; the autopilot (and the hardware tick) run every `ctrl_every` steps.
+    graph: ?logic.Graph = null,
+    logic_decision: ?logic.Decision = null,
+    /// Physics steps since reset; the controllers and hardware tick run every `ctrl_every` steps.
     phase: u64 = 0,
     ctrl_every: u64,
 
@@ -72,7 +75,8 @@ pub const Sim = struct {
 
     /// `mjb` is a model produced by tools/mjcompile with the SAME MuJoCo version.
     pub fn init(mjb: []const u8) Error!Sim {
-        const model = c.mj_loadModelBuffer(mjb.ptr, @intCast(mjb.len)) orelse return Error.BadModel;
+        const size = std.math.cast(c.mjtSize, mjb.len) orelse return Error.BadModel;
+        const model = c.mj_loadModelBuffer(mjb.ptr, size) orelse return Error.BadModel;
         errdefer c.mj_deleteModel(model);
         const data = c.mj_makeData(model) orelse return Error.OutOfMemory;
         c.mj_forward(model, data); // sensors/poses valid before the first step
@@ -126,7 +130,11 @@ pub const Sim = struct {
         for (0..n) |_| {
             if (self.phase % self.ctrl_every == 0) {
                 if (self.hw) |*h| h.tick(self.model, self.data);
-                if (self.mode == .auto) self.autoTick();
+                switch (self.mode) {
+                    .manual => {},
+                    .auto => self.autoTick(),
+                    .logic => self.logicTick(),
+                }
             }
             c.mj_step(self.model, self.data);
             self.phase += 1;
@@ -137,6 +145,7 @@ pub const Sim = struct {
         c.mj_resetData(self.model, self.data);
         c.mj_forward(self.model, self.data);
         self.phase = 0;
+        self.logic_decision = null;
         if (self.hw) |*h| {
             if (self.pose2d()) |p| h.reset(self.data, .{ .x = p.x, .y = p.y, .yaw = p.yaw });
             h.tick(self.model, self.data);
@@ -150,7 +159,7 @@ pub const Sim = struct {
         }
     }
 
-    /// Switch between host control and the autopilot. False if the model cannot be autonomous.
+    /// Switch controllers and clear the outgoing wheel command.
     pub fn setMode(self: *Sim, mode: Mode) bool {
         if (mode == .auto) {
             const a = &(self.auto orelse return false);
@@ -159,9 +168,30 @@ pub const Sim = struct {
                 .maze => |*m| m.resumeFollow(),
             }
         }
+        if (mode == .logic and self.graph == null) return false;
         self.mode = mode;
+        self.logic_decision = null;
         _ = self.driveDiff(0, 0);
         return true;
+    }
+
+    /// The first graph supports the arena robot's front ultrasonic sensor.
+    pub fn supportsLogic(self: *const Sim) bool {
+        return self.hw != null and self.autoKind() == .waypoint;
+    }
+
+    pub fn runLogic(self: *Sim, graph: logic.Graph) bool {
+        if (!self.supportsLogic()) return false;
+        self.graph = graph;
+        return self.setMode(.logic);
+    }
+
+    fn logicTick(self: *Sim) void {
+        const graph = self.graph orelse return;
+        const decision = graph.evaluate(self.hw.?.us[0]);
+        self.logic_decision = decision;
+        const cmd = decision.action.command();
+        _ = self.driveDiff(cmd.v, cmd.omega);
     }
 
     fn clampRange(v: f64, max: f64) f64 {

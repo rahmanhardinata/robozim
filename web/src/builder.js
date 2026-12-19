@@ -4,23 +4,24 @@
 
 /** What can be added. `dims` are [label, default] in metres; `height` says which dim is the vertical size. */
 export const SHAPES = {
-  box:      { label: 'Box',              dims: [['Width', 0.20], ['Depth', 0.20], ['Height', 0.20]], height: (d) => d[2] },
-  cylinder: { label: 'Cylinder',         dims: [['Diameter', 0.20], ['Height', 0.30]],               height: (d) => d[1] },
-  sphere:   { label: 'Sphere',           dims: [['Diameter', 0.20]],                                  height: (d) => d[0] },
-  prism:    { label: 'Triangle (prism)', dims: [['Base', 0.30], ['Depth', 0.20], ['Height', 0.20]],   height: (d) => d[2] },
+  box:      { label: 'Kotak',    dims: [['Lebar', 0.20], ['Dalam', 0.20], ['Tinggi', 0.20]], height: (d) => d[2] },
+  cylinder: { label: 'Silinder', dims: [['Diameter', 0.20], ['Tinggi', 0.30]],                height: (d) => d[1] },
+  sphere:   { label: 'Bola',     dims: [['Diameter', 0.20]],                                  height: (d) => d[0] },
+  prism:    { label: 'Prisma',   dims: [['Alas', 0.30], ['Dalam', 0.20], ['Tinggi', 0.20]],   height: (d) => d[2] },
 };
 
 const PALETTE = ['#e0573f', '#4c9be8', '#5cc46b', '#f0b840', '#a875e0', '#e87fb0'];
-const MIN = 0.01;                       // smallest allowed size (m)
+export const MIN_SHAPE_SIZE = 0.01;
 
-let counter = 0;
+// Names identify shapes within one compiled snapshot, even if the draft changes during compilation.
+export const shapeGeomName = (index) => `shape_${index}`;
 
 /** A new shape, standing on the floor at a free-ish spot (a little above it, so it visibly drops). */
 export function newShape(type, index = 0) {
   const dims = SHAPES[type].dims.map((d) => d[1]);
   const spot = [[0, 0], [0.45, 0.1], [-0.45, -0.1], [0.1, 0.5], [-0.1, -0.5], [0.6, -0.5]][index % 6];
   return {
-    id: ++counter, type, dims,
+    type, dims,
     x: spot[0], y: spot[1], z: +(SHAPES[type].height(dims) / 2 + 0.05).toFixed(3), yaw: 0,
     color: PALETTE[index % PALETTE.length],
     dynamic: true,                      // false = fixed in the world (a wall, a ramp, a table)
@@ -45,7 +46,7 @@ export function toMjcf(shapes) {
   const assets = [];
   const bodies = [];
   shapes.forEach((s, i) => {
-    const d = s.dims.map((v) => Math.max(MIN, +v || MIN));
+    const d = s.dims.map((v) => Math.max(MIN_SHAPE_SIZE, +v || MIN_SHAPE_SIZE));
     let geom;
     switch (s.type) {
       case 'box': geom = `type="box" size="${f(d[0] / 2)} ${f(d[1] / 2)} ${f(d[2] / 2)}"`; break;
@@ -58,7 +59,7 @@ export function toMjcf(shapes) {
       default: throw new Error(`unknown shape type "${s.type}"`);
     }
     bodies.push(`    <body name="s${i}_${s.type}" pos="${f(s.x)} ${f(s.y)} ${f(s.z)}" euler="0 0 ${f(s.yaw)}">
-${s.dynamic ? '      <freejoint/>\n' : ''}      <geom ${geom} rgba="${rgba(s.color)}" friction="1 0.01 0.001"/>
+${s.dynamic ? '      <freejoint/>\n' : ''}      <geom name="${shapeGeomName(i)}" ${geom} rgba="${rgba(s.color)}" friction="1 0.01 0.001"/>
     </body>`);
   });
   return `<mujoco model="project">

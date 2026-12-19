@@ -2,6 +2,8 @@
 import { makeWasiImports } from './wasi.js';
 
 export const GEOM = { PLANE: 0, HFIELD: 1, SPHERE: 2, CAPSULE: 3, ELLIPSOID: 4, CYLINDER: 5, BOX: 6, MESH: 7 };
+const MODES = ['manual', 'auto', 'logic'];
+export const LOGIC_ACTIONS = { forward: 0, left: 1, right: 2, stop: 3 };
 
 export class Simbot {
   /** @param {WebAssembly.Instance} instance */
@@ -31,10 +33,14 @@ export class Simbot {
   load(mjb) {
     const ptr = this.x.simbot_alloc(mjb.length);
     if (!ptr) throw new Error('simbot_alloc failed');
-    new Uint8Array(this.memory.buffer, ptr, mjb.length).set(mjb);
-    const rc = this.x.simbot_load(ptr, mjb.length);
-    this.x.simbot_free(ptr, mjb.length);
-    if (rc !== 0) throw new Error('MuJoCo rejected the model (wrong version or corrupt MJB?)');
+    try {
+      new Uint8Array(this.memory.buffer, ptr, mjb.length).set(mjb);
+      if (this.x.simbot_load(ptr, mjb.length) !== 0) {
+        throw new Error('MuJoCo rejected the model (wrong version or corrupt MJB?)');
+      }
+    } finally {
+      this.x.simbot_free(ptr, mjb.length);
+    }
     this.ngeom = this.x.simbot_ngeom();
   }
 
@@ -42,12 +48,14 @@ export class Simbot {
   _withCString(str, fn) {
     const bytes = new TextEncoder().encode(str + '\u0000');
     const ptr = this.x.simbot_alloc(bytes.length);
+    if (!ptr) throw new Error('simbot_alloc failed');
     new Uint8Array(this.memory.buffer, ptr, bytes.length).set(bytes);
     try { return fn(ptr); } finally { this.x.simbot_free(ptr, bytes.length); }
   }
 
   findSensor(name) { return this._withCString(name, (p) => this.x.simbot_find_sensor(p)); }
   findSite(name) { return this._withCString(name, (p) => this.x.simbot_find_site(p)); }
+  findGeom(name) { return this._withCString(name, (p) => this.x.simbot_find_geom(p)); }
   numeric(name, fallback) { return this._withCString(name, (p) => this.x.simbot_numeric(p, fallback)); }
 
   /** Differential drive: v (m/s forward), omega (rad/s, CCW). False if the model has no drive. */
@@ -62,9 +70,9 @@ export class Simbot {
   }
 
   // --- autopilot (core/src/autopilot.zig). STATE order matches the C enum. ---
-  /** @param {'manual'|'auto'} mode @returns {boolean} false if the model cannot be autonomous */
-  setMode(mode) { return this.x.simbot_set_mode(mode === 'auto' ? 1 : 0) === 0; }
-  get mode() { return this.x.simbot_mode() === 1 ? 'auto' : 'manual'; }
+  /** @param {'manual'|'auto'|'logic'} mode @returns {boolean} whether the controller is available */
+  setMode(mode) { return this.x.simbot_set_mode(MODES.indexOf(mode)) === 0; }
+  get mode() { return MODES[this.x.simbot_mode()]; }
   goto(x, y) { return this.x.simbot_goto(x, y) === 0; }
   cancelGoal() { this.x.simbot_cancel_goal(); }
   /** 0 = waypoint patrol / click-to-goal, 1 = maze solver, null = none */
@@ -82,6 +90,23 @@ export class Simbot {
     if (this.x.simbot_auto_target(this._tgt) !== 0) return null;
     const a = new Float64Array(this.memory.buffer, this._tgt, 3);
     return { x: a[0], y: a[1], kind: ['patrol', 'click', 'exit'][a[2]] ?? 'patrol' };
+  }
+
+  get supportsLogic() { return this.x.simbot_supports_logic() === 1; }
+
+  runLogic(threshold, near, clear) {
+    return this.x.simbot_run_logic(threshold, near, clear) === 0;
+  }
+
+  logicStatus() {
+    if (!this._logicDistance) {
+      this._logicDistance = this.x.simbot_alloc(8);
+      if (!this._logicDistance) throw new Error('simbot_alloc failed');
+    }
+    const branch = this.x.simbot_logic_status(this._logicDistance);
+    if (branch < 0) return null;
+    const [distance] = new Float64Array(this.memory.buffer, this._logicDistance, 1);
+    return { branch: branch === 0 ? 'near' : 'clear', distance };
   }
 
   // --- virtual hardware (core/src/hardware.zig) ---

@@ -1,132 +1,194 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>simbot</title>
-<script type="importmap">
-{ "imports": {
-    "three": "./public/vendor/three.module.js",
-    "three/addons/": "./public/vendor/"
-} }
-</script>
-<style>
-  :root { color-scheme: dark; --bg:#10131a; --panel:#181d27; --fg:#e6e9ef; --dim:#8b93a3; --acc:#4cc2ff; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
-  #view { position:fixed; inset:0; width:100%; height:100%; display:block; }
-  #bar { position:fixed; top:12px; left:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
-         background:color-mix(in srgb, var(--panel) 92%, transparent); padding:8px 12px; border-radius:10px;
-         border:1px solid #2a3140; max-width:calc(100% - 48px); }
-  select, button { background:#222a38; color:var(--fg); border:1px solid #333c4e; border-radius:6px; padding:5px 10px; font:inherit; }
-  button { cursor:pointer; } button:hover { border-color:var(--acc); }
-  label { color:var(--dim); display:flex; gap:6px; align-items:center; }
-  #time { font-variant-numeric:tabular-nums; min-width:8ch; }
-  #status { position:fixed; left:12px; bottom:12px; color:var(--dim); }
-  #status.err { color:#ff7a7a; }
-  #hud { position:fixed; top:12px; right:12px; width:260px; padding:10px 12px; border-radius:10px;
-         background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid #2a3140; }
-  #hud[hidden] { display:none; }
-  #builder { position:fixed; top:64px; left:12px; width:340px; max-height:calc(100% - 110px); overflow:auto; padding:10px 12px;
-            border-radius:10px; background:color-mix(in srgb, var(--panel) 94%, transparent); border:1px solid #2a3140; }
-  #builder[hidden] { display:none; }
-  #builder h2 { margin:0 0 8px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); font-weight:600; }
-  #shapebar { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
-  .shape { border:1px solid #2a3140; border-radius:8px; padding:8px; margin:8px 0; background:#141923; }
-  .shead { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
-  .shead strong { flex:1; }
-  .shead input[type=color] { width:26px; height:22px; padding:0; border:1px solid #333c4e; border-radius:4px; background:none; }
-  .shead .fixed { color:var(--dim); font-size:12px; cursor:pointer; }
-  .shead button { padding:0 8px; }
-  .grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-top:6px; }
-  .num { display:grid; gap:2px; color:var(--dim); font-size:11px; }
-  .num input { width:100%; box-sizing:border-box; background:#222a38; color:var(--fg); border:1px solid #333c4e; border-radius:5px; padding:3px 5px; font:inherit; }
-  .brow { display:flex; gap:8px; margin-top:8px; }
-  button.primary { background:var(--acc); color:#06121a; border-color:var(--acc); font-weight:600; }
-  #buildmsg { margin-top:6px; color:var(--dim); font-size:12px; white-space:pre-wrap; }
-  #actpanel { position:fixed; top:12px; right:12px; width:310px; padding:10px 12px; border-radius:10px;
-              background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid #2a3140; }
-  #actpanel[hidden] { display:none; }
-  #actpanel h2 { margin:0 0 8px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); font-weight:600; }
-  .arow { display:grid; grid-template-columns:104px 1fr 56px; gap:8px; align-items:center; margin:7px 0; }
-  .alabel { color:var(--dim); }
-  .arow input[type=range] { width:100%; }
-  .aval { text-align:right; font-variant-numeric:tabular-nums; }
-  #hud h2 { margin:0 0 8px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); font-weight:600; }
-  .srow { display:grid; grid-template-columns:78px 1fr 56px; gap:8px; align-items:center; margin:5px 0; }
-  .slabel { color:var(--dim); }
-  .sbar { height:8px; background:#222a38; border-radius:4px; overflow:hidden; }
-  .sbar i { display:block; height:100%; width:0; border-radius:4px; }
-  .sval { text-align:right; font-variant-numeric:tabular-nums; }
-  #pose, #cmd { font-variant-numeric:tabular-nums; margin-top:6px; }
-  .hw { margin-top:8px; padding-top:8px; border-top:1px solid #2a3140; display:grid; gap:4px; }
-  .hw label { color:var(--fg); cursor:pointer; }
-  #odomerr { color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; }
-  #cmd { color:var(--dim); }
-  #auto { margin-top:8px; padding-top:8px; border-top:1px solid #2a3140; font-variant-numeric:tabular-nums; }
-  #auto[hidden], .help[hidden] { display:none; }
-  #autostate { font-weight:600; letter-spacing:.04em; }
-  #autostate[data-state="goto"] { color:#6be38a; }
-  #autostate[data-state="avoid"] { color:#ffc83d; }
-  #autostate[data-state="backup"] { color:#ff7a7a; }
-  #autostate[data-state="arrived"] { color:var(--acc); }
-  #autotarget, #autocount { color:var(--dim); }
-  .seg { display:inline-flex; border:1px solid #333c4e; border-radius:6px; overflow:hidden; }
-  .seg button { border:0; border-radius:0; background:#222a38; }
-  .seg button[aria-pressed="true"] { background:var(--acc); color:#06121a; font-weight:600; }
-  .seg button:disabled { opacity:.4; cursor:not-allowed; }
-  kbd { background:#222a38; border:1px solid #333c4e; border-radius:4px; padding:0 5px; font:inherit; font-size:12px; }
-  .help { margin-top:8px; color:var(--dim); font-size:12px; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RoboZim</title>
+  <link rel="stylesheet" href="./src/workspace.css">
+  <link rel="stylesheet" href="./src/logic.css">
+  <script type="importmap">
+  { "imports": {
+      "three": "./public/vendor/three.module.js",
+      "three/addons/": "./public/vendor/"
+  } }
+  </script>
 </head>
 <body>
-<canvas id="view"></canvas>
-<div id="bar">
-  <strong>simbot</strong>
-  <select id="model" aria-label="Model"></select>
-  <span class="seg" role="group" aria-label="Control mode">
-    <button id="mode-manual" aria-pressed="true">Manual</button>
-    <button id="mode-auto" aria-pressed="false">Auto</button>
-  </span>
-  <button id="play">Pause</button>
-  <button id="reset">Reset</button>
-  <label>Speed <input id="speed" type="range" min="0.1" max="3" step="0.1" value="1"><span id="speedv">1×</span></label>
-  <span id="time">t = 0.00 s</span>
-</div>
-<aside id="hud" hidden>
-  <h2>Range sensors</h2>
-  <div id="sensors"></div>
-  <div class="hw">
-    <label title="Cone of +-15 degrees, 5 mm noise, 1 cm steps, 2 cm minimum range (like an HC-SR04)"><input type="checkbox" id="hw-realistic"> Realistic sensors</label>
-    <label title="The autopilot works out where it is from the wheel encoders, like a real robot. It drifts."><input type="checkbox" id="hw-odom"> Navigate by odometry</label>
-    <div id="odomerr"></div>
-  </div>
-  <div id="pose"></div>
-  <div id="cmd"></div>
-  <div id="auto" hidden>
-    <div id="autostate"></div>
-    <div id="autotarget"></div>
-    <div id="autocount"></div>
-  </div>
-  <div class="help" id="help-manual"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to drive &middot; <kbd>M</kbd> auto</div>
-  <div class="help" id="help-auto" hidden>Click the floor to send the robot there &middot; <kbd>M</kbd> manual</div>
-  <div class="help" id="help-maze" hidden>The robot solves the maze by itself (left-hand rule) &middot; <kbd>M</kbd> manual</div>
-</aside>
-<aside id="builder" hidden>
-  <h2>New project</h2>
-  <div id="shapebar"></div>
-  <div id="shapes"></div>
-  <div class="brow">
-    <button id="build" class="primary">Build &amp; run</button>
-    <button id="clear">Clear all</button>
-  </div>
-  <div id="buildmsg"></div>
-</aside>
-<aside id="actpanel" hidden>
-  <h2>Actuators</h2>
-  <div id="acts"></div>
-  <div class="help">Drag a slider to move that joint. Close the gripper on the box, lift, swing, open.</div>
-</aside>
-<div id="status"></div>
-<script type="module" src="./src/main.js"></script>
+  <header class="toolbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>RoboZim</div>
+    <nav class="workspace-tabs" aria-label="Ruang kerja">
+      <button id="tab-build" type="button" aria-controls="builder" aria-pressed="false">Rakit</button>
+      <button id="tab-logic" type="button" aria-controls="logic-workspace" aria-pressed="false" disabled>Logika</button>
+      <button id="tab-simulation" type="button" aria-controls="simulation" aria-pressed="true">Simulasi</button>
+    </nav>
+    <div class="transport">
+      <button id="reset" type="button">Reset</button>
+      <button id="play" class="primary" type="button" data-playing><span id="play-label">Jeda</span></button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="scene-panel" aria-labelledby="scene-heading">
+      <h2 id="scene-heading">Adegan</h2>
+      <nav id="model-list" aria-label="Pilih adegan"></nav>
+      <div id="logic-library" hidden>
+        <input id="logic-search" type="search" aria-label="Cari blok logika" placeholder="Cari blok…">
+        <div id="logic-library-items" role="group" aria-label="Pilih blok logika"></div>
+        <p id="logic-search-empty" class="help" hidden>Blok tidak ditemukan.</p>
+      </div>
+      <section id="project-objects" aria-labelledby="objects-heading" hidden>
+        <h3 id="objects-heading">Objek proyek</h3>
+        <div id="object-list" role="group" aria-label="Pilih objek"></div>
+      </section>
+    </aside>
+
+    <section class="viewport" id="scene-viewport" aria-labelledby="scene-title">
+      <header class="viewport-bar">
+        <h1 id="scene-title">Robot arena</h1>
+        <div class="view-controls">
+          <button id="overview-camera" type="button" hidden>Ikhtisar</button>
+          <button id="reset-camera" type="button" disabled>Tampilan awal</button>
+        </div>
+      </header>
+      <div class="canvas-area">
+        <canvas id="view" aria-label="Tampilan tiga dimensi adegan RoboZim"></canvas>
+      </div>
+    </section>
+
+    <section id="logic-workspace" class="logic-workspace" aria-labelledby="graph-title" hidden>
+      <header class="viewport-bar graph-toolbar">
+        <h1 id="graph-title">Graf kendali</h1>
+        <div class="graph-modes" role="group" aria-label="Alat graf">
+          <button type="button" data-graph-tool="select" aria-pressed="true"><span aria-hidden="true">↖</span> Pilih</button>
+          <button type="button" data-graph-tool="wire" aria-pressed="false"><span aria-hidden="true">⊸</span> Kabel</button>
+          <button type="button" data-graph-tool="pan" aria-pressed="false"><span aria-hidden="true">✥</span> Geser</button>
+        </div>
+        <div class="graph-tools" role="group" aria-label="Tampilan graf">
+          <button id="graph-zoom-out" type="button" aria-label="Perkecil graf">−</button>
+          <output id="graph-zoom">100%</output>
+          <button id="graph-zoom-in" type="button" aria-label="Perbesar graf">+</button>
+          <button id="graph-fit" type="button">Paskan</button>
+        </div>
+      </header>
+      <div class="graph-area">
+        <div id="graph-board" class="graph-board" data-tool="select" aria-label="Kanvas graf logika">
+          <div class="graph-layout">
+            <div id="graph-paper" class="graph-paper">
+              <div id="graph-surface" class="graph-surface">
+                <canvas id="graph-wires" aria-hidden="true"></canvas>
+                <div id="graph-nodes"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button id="graph-map" type="button" aria-label="Pusatkan tampilan lewat peta graf" title="Klik peta untuk memindahkan tampilan">
+          <canvas width="240" height="164" aria-hidden="true"></canvas>
+        </button>
+      </div>
+      <div class="graph-bottom">
+        <div class="wire-instructions">
+          <span id="graph-connect-status" role="status">Geser blok untuk menata graf. Hubungkan pin Ya atau Tidak ke input aksi.</span>
+          <button id="graph-cancel-wire" type="button" hidden>Batal</button>
+        </div>
+        <section class="graph-monitor" aria-labelledby="trace-heading">
+          <div class="trace-panel">
+            <div class="trace-header">
+              <h2 id="trace-heading">Riwayat sensor</h2>
+              <span id="trace-scale" class="trace-scale"></span>
+            </div>
+            <canvas id="logic-trace" aria-label="Riwayat jarak sensor depan dan ambang aktif selama waktu simulasi"></canvas>
+          </div>
+          <dl class="graph-telemetry" aria-label="Telemetri logika">
+            <div><dt>Sensor depan</dt><dd id="logic-distance">—</dd></div>
+            <div><dt>Cabang</dt><dd id="logic-active-branch">—</dd></div>
+            <div><dt>Aksi motor</dt><dd id="logic-active-action">—</dd></div>
+          </dl>
+        </section>
+      </div>
+    </section>
+
+    <aside class="inspector" id="inspector" aria-labelledby="inspector-title">
+      <h2 id="inspector-title">Simulasi</h2>
+      <section id="controls" class="inspector-section" aria-labelledby="controller-heading" hidden>
+        <h3 id="controller-heading">Pengendali robot</h3>
+        <div class="seg" role="group" aria-label="Mode kendali">
+          <button id="mode-manual" type="button" aria-pressed="true">Manual</button>
+          <button id="mode-auto" type="button" aria-pressed="false">Auto</button>
+        </div>
+        <div id="cmd" class="numeric"></div>
+      </section>
+
+      <section id="simulation">
+        <section class="inspector-section" aria-labelledby="playback-heading">
+          <h3 id="playback-heading">Waktu simulasi</h3>
+          <label class="speed-field">Kecepatan <input id="speed" type="range" min="0.1" max="3" step="0.1" value="1"><span id="speedv">1×</span></label>
+        </section>
+        <section id="hud" class="inspector-section" aria-labelledby="sensors-heading" hidden>
+          <h3 id="sensors-heading">Sensor jarak</h3>
+          <div id="sensors"></div>
+          <div class="hw">
+            <label title="Kerucut ±15°, derau sekitar 5 mm, langkah 1 cm, jarak minimum 2 cm"><input type="checkbox" id="hw-realistic"> Sensor realistis</label>
+            <label title="Perkirakan posisi robot dari putaran roda"><input type="checkbox" id="hw-odom"> Gunakan odometri</label>
+            <div id="odomerr" class="help"></div>
+          </div>
+          <div id="pose" class="numeric"></div>
+          <div id="auto" hidden>
+            <div id="autostate"></div>
+            <div id="autotarget"></div>
+            <div id="autocount"></div>
+          </div>
+          <div class="help" id="help-manual"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> atau tombol panah untuk mengemudi.</div>
+          <div class="help" id="help-auto" hidden>Klik lantai untuk mengarahkan robot.</div>
+          <div class="help" id="help-maze" hidden>Robot menyusuri labirin dengan aturan tangan kiri.</div>
+        </section>
+        <section id="actpanel" class="inspector-section" aria-labelledby="actuators-heading" hidden>
+          <h3 id="actuators-heading">Aktuator</h3>
+          <div id="acts"></div>
+          <p class="help">Geser pengatur untuk menggerakkan sendi atau gripper.</p>
+        </section>
+      </section>
+
+      <section id="logic" class="inspector-section" aria-label="Logika robot" hidden>
+        <form id="logic-form" novalidate>
+          <div class="logic-properties">
+            <h3 id="logic-node-name">Jika jarak dekat</h3>
+            <p id="logic-node-description"></p>
+            <div id="logic-condition-properties">
+              <label class="logic-number" for="logic-threshold">Ambang jarak
+                <span><input id="logic-threshold" type="number" value="30" min="10" max="200" step="1" required> cm</span>
+              </label>
+              <dl class="logic-routes">
+                <div><dt>Ya</dt><dd id="logic-route-near"></dd></div>
+                <div><dt>Tidak</dt><dd id="logic-route-clear"></dd></div>
+              </dl>
+            </div>
+          </div>
+          <div class="logic-footer">
+            <button type="submit" class="primary">Jalankan logika</button>
+            <output id="logic-status" role="status"></output>
+          </div>
+        </form>
+      </section>
+
+      <section id="builder" class="inspector-section" aria-labelledby="shapebar-heading" hidden>
+        <h3 id="shapebar-heading">Tambah bentuk</h3>
+        <div id="shapebar"></div>
+        <div id="shape-properties"></div>
+        <div class="brow">
+          <button id="build" class="primary" type="button">Terapkan adegan</button>
+          <button id="clear" type="button">Hapus semua</button>
+        </div>
+        <div id="buildmsg" role="status"></div>
+        <p id="draft-storage" class="help" hidden>Draf tidak dapat disimpan di browser ini.</p>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <div id="status" role="status">Memuat simulator…</div>
+    <span id="time">t = 0.00 s</span>
+  </footer>
+
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>
